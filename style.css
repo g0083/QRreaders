@@ -67,7 +67,14 @@ html,
 body {
   margin: 0;
   padding: 0;
-  min-height: 100dvh;
+  width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  position: fixed;
+  inset: 0;
+  overscroll-behavior: none;
+  touch-action: manipulation;
+  -webkit-text-size-adjust: 100%;
   background: var(--bg);
   color: var(--ink);
   font-family: var(--font-sans);
@@ -98,12 +105,13 @@ button {
 .app-shell {
   width: 100%;
   max-width: 960px;
-  min-height: 100dvh;
+  height: 100dvh;
   margin: 0 auto;
-  padding: 16px 16px 28px;
+  padding: max(10px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
+  overflow: hidden;
 }
 
 /* Install Banner */
@@ -233,8 +241,10 @@ textarea:focus-visible {
 .screen {
   display: none;
   flex-direction: column;
-  gap: 14px;
-  flex: 1;
+  gap: 10px;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .screen.active {
@@ -283,18 +293,21 @@ textarea:focus-visible {
   letter-spacing: -0.02em;
 }
 
-/* Bento Layout — Scanner Home */
+/* Bento Layout — Scanner Home (Locked to 100dvh, zero scroll) */
 .bento-home {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 12px;
-  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
 @media (min-width: 768px) {
   .bento-home {
+    display: grid;
     grid-template-columns: 1.35fr 1fr;
-    align-items: start;
+    align-items: stretch;
   }
 }
 
@@ -311,21 +324,24 @@ textarea:focus-visible {
 }
 
 .bento-stack {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .bento-row-2 {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 12px;
+  gap: 8px;
 }
 
 /* Optical Camera Viewport Card */
 .scanner-card {
   display: flex;
   flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
 }
 
 .scanner-card-head {
@@ -392,22 +408,14 @@ textarea:focus-visible {
 .viewport-frame {
   position: relative;
   width: 100%;
-  aspect-ratio: 4 / 3;
-  min-height: 280px;
-  max-height: 460px;
+  flex: 1 1 0;
+  min-height: 0;
   background: var(--viewport-bg);
   overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: crosshair;
-}
-
-@media (max-width: 767px) {
-  .viewport-frame {
-    aspect-ratio: 1 / 1;
-    max-height: 380px;
-  }
 }
 
 #video {
@@ -1429,4 +1437,59 @@ textarea:focus-visible {
 
 .hidden {
   display: none !important;
+}
+
+/* Prevent iOS Safari auto-zoom on input focus */
+input,
+select,
+textarea {
+  font-size: 16px;
+}
+
+/* Internal scroll containers for sub-screens while outer viewport stays locked */
+.result-grid,
+.generator-grid,
+.history-list {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+#settings-screen {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+/* Compact Bento spacing on mobile portrait so scanner + tiles always fit 100dvh */
+@media (max-width: 767px) {
+  .scanner-card-head {
+    padding: 8px 12px;
+  }
+  .scanner-card-foot {
+    padding: 8px 12px;
+    font-size: 11px;
+  }
+  .drop-tile {
+    padding: 10px 12px;
+    gap: 10px;
+  }
+  .tile-icon {
+    width: 36px;
+    height: 36px;
+  }
+  .bento-tile-btn {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  .recent-card {
+    padding: 8px 12px;
+    gap: 6px;
+  }
+  .recent-preview {
+    padding: 6px 10px;
+    font-size: 11px;
+  }
 }
