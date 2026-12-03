@@ -1,8 +1,8 @@
-const CACHE_NAME = 'qrreaders-v4';
+const CACHE_NAME = 'qrreaders-v5';
 const ASSETS = [
   'index.html',
   'style.css',
-  'script.js?v=4',
+  'script.js?v=5',
   'manifest.json',
   'icon.png',
   'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js',
