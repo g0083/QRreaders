@@ -2,136 +2,506 @@
 <html lang="ja">
 
 <head>
-    <meta charset="UTF-8">
-    <link rel="icon" type="image/svg+xml" href="./icon.png" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>QR Scanner Pro</title>
-    <meta name="description" content="Simple and fast QR code scanner and generator. Works offline.">
-    <meta name="keywords" content="QR Code, Scanner, Generator, PWA, Wi-Fi, vCard">
-    <meta property="og:title" content="QR Scanner Pro">
-    <meta property="og:description" content="Fast QR code scanner and generator directly in your browser.">
-    <meta property="og:type" content="website">
-    <link rel="manifest" href="manifest.json">
-    <link rel="stylesheet" href="style.css">
-    <script type="text/javascript" src="https://unpkg.com/@zxing/library@latest"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <meta charset="UTF-8">
+  <link rel="icon" type="image/png" href="./icon.png">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#f4f5f7">
+  <title>QRreaders — Swiss Minimal QR Utility</title>
+  <meta name="description" content="Simple and fast QR code scanner and generator. Works offline.">
+  <meta name="keywords" content="QR Code, Scanner, Generator, PWA, Wi-Fi, vCard">
+  <meta property="og:title" content="QRreaders">
+  <meta property="og:description" content="Fast QR code scanner and generator directly in your browser.">
+  <meta property="og:type" content="website">
+  <link rel="manifest" href="manifest.json">
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+  <script src="https://unpkg.com/@zxing/library@0.20.0/umd/index.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 </head>
 
 <body>
+  <div class="app-shell">
+    <!-- PWA Install Banner -->
+    <div id="install-area" class="install-banner" role="region" aria-label="Install app">
+      <div class="install-banner-text">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+          <polyline points="7 10 12 15 17 10"></polyline>
+          <line x1="12" y1="15" x2="12" y2="3"></line>
+        </svg>
+        <span data-i18n="install_desc">オフラインでも高速に起動できるアプリとして追加できます</span>
+      </div>
+      <button id="install-button" class="btn btn-primary btn-sm" type="button" data-i18n="install_app">インストール</button>
+    </div>
 
-    <div id="scanner-screen" class="screen active">
-        <div id="install-area"><button id="install-button" data-i18n="install_app">📲 アプリをインストール</button></div>
-
-        <div class="header">
-            <button id="lang-btn" class="header-btn" onclick="toggleLanguage()">🌐</button>
-            <h2>[ QR Scanner Pro ]</h2>
-            <button class="header-btn" onclick="switchScreen('settings-screen')">⚙️</button>
+    <!-- Top Utility Header -->
+    <header class="top-bar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+            <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+            <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+            <path d="M14 14h3v3h-3z"></path>
+            <path d="M20 14v3"></path>
+            <path d="M14 20h6"></path>
+          </svg>
+        </span>
+        <div class="brand-title">
+          <span class="brand-name">QRreaders</span>
+          <span class="brand-sub" data-i18n="brand_sub">Scan &amp; Generate Utility</span>
         </div>
+      </div>
 
-        <div id="video-container">
+      <div class="top-actions">
+        <button id="lang-btn" class="icon-pill-btn" type="button" aria-label="Switch language">EN</button>
+        <button id="theme-quick-btn" class="icon-pill-btn" type="button" aria-label="Switch theme">
+          <svg id="theme-quick-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2"></path>
+            <path d="M12 20v2"></path>
+            <path d="m4.93 4.93 1.41 1.41"></path>
+            <path d="m17.66 17.66 1.41 1.41"></path>
+            <path d="M2 12h2"></path>
+            <path d="M20 12h2"></path>
+            <path d="m6.34 17.66-1.41 1.41"></path>
+            <path d="m19.07 4.93-1.41 1.41"></path>
+          </svg>
+        </button>
+        <button id="open-settings-btn" class="icon-pill-btn" type="button" aria-label="Settings">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- HOME / SCANNER SCREEN -->
+    <main id="scanner-screen" class="screen active">
+      <div class="bento-home">
+        <!-- Hero Tile: Live Optical Scanner -->
+        <section class="bento-card scanner-card" aria-label="QR Scanner">
+          <div class="scanner-card-head">
+            <div class="scanner-head-meta">
+              <span class="card-kicker" data-i18n="scanner_kicker">LIVE SCANNER</span>
+              <span id="camera-res-badge" class="res-badge"></span>
+            </div>
+            <span id="camera-status-badge" class="status-badge">
+              <span class="status-dot"></span>
+              <span id="camera-status-text" data-i18n="status_initializing">カメラ準備中</span>
+            </span>
+          </div>
+
+          <div id="video-container" class="viewport-frame">
             <video id="video" autoplay muted playsinline></video>
-            <div class="torch-container">
-                <button id="torch-btn" class="icon-btn" onclick="toggleTorch()">🔦</button>
+            <canvas id="scan-overlay" class="scan-overlay" aria-hidden="true"></canvas>
+            <div id="focus-ring" class="focus-ring" aria-hidden="true"></div>
+
+            <div class="reticle-overlay" aria-hidden="true">
+              <div class="reticle-box">
+                <span class="reticle-corner tl"></span>
+                <span class="reticle-corner tr"></span>
+                <span class="reticle-corner bl"></span>
+                <span class="reticle-corner br"></span>
+                <span class="scan-beam"></span>
+              </div>
             </div>
-            <div id="zoom-slider-container">
-                <input type="range" id="zoom-slider" min="1" max="1" step="0.1" value="1">
+
+            <div class="viewport-controls-top">
+              <button id="switch-cam-btn" class="viewport-btn hidden" type="button" aria-label="Switch camera">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+                  <path d="M3 3v5h5"></path>
+                  <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path>
+                  <path d="M16 16h5v5"></path>
+                </svg>
+              </button>
+              <button id="torch-btn" class="viewport-btn" type="button" aria-label="Toggle flashlight">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M18 6c0 2-2 2-2 4v10a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2V10c0-2-2-2-2-4V2h12z"></path>
+                  <line x1="6" y1="6" x2="18" y2="6"></line>
+                  <line x1="12" y1="12" x2="12" y2="12.01"></line>
+                </svg>
+              </button>
             </div>
+
+            <div id="zoom-slider-container" class="zoom-bar">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#cbd5e1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="8"></circle>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                <line x1="11" y1="8" x2="11" y2="14"></line>
+                <line x1="8" y1="11" x2="14" y2="11"></line>
+              </svg>
+              <input type="range" id="zoom-slider" min="1" max="1" step="0.1" value="1" aria-label="Camera zoom">
+              <span id="zoom-value" class="zoom-label">1.0x</span>
+            </div>
+
+            <div id="camera-fallback" class="camera-fallback hidden">
+              <span class="camera-fallback-icon" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"></path>
+                  <circle cx="12" cy="13" r="3"></circle>
+                </svg>
+              </span>
+              <p class="camera-fallback-title" data-i18n="camera_unavailable_title">カメラを起動できませんでした</p>
+              <p class="camera-fallback-desc" data-i18n="camera_unavailable_desc">ブラウザのカメラ権限を許可するか、画像ファイルからQRコードを読み取ってください。</p>
+              <div class="camera-fallback-actions">
+                <button id="retry-camera-btn" class="btn btn-primary btn-sm" type="button" data-i18n="retry_camera">再試行</button>
+                <button id="fallback-image-btn" class="btn btn-ghost-dark btn-sm" type="button" data-i18n="read_from_image">画像から読み取る</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="scanner-card-foot">
+            <span data-i18n="scan_guide">QRコードを枠内に写すか、画像を選択してください</span>
+            <span id="engine-badge" class="type-badge neutral">HYBRID ROI</span>
+          </div>
+        </section>
+
+        <!-- Right Bento Utility Column -->
+        <div class="bento-stack">
+          <!-- Image Scan Drop Zone Tile -->
+          <button id="image-drop-tile" class="drop-tile" type="button">
+            <span class="tile-icon accent" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+                <circle cx="8.5" cy="8.5" r="1.5"></circle>
+                <polyline points="21 15 16 10 5 21"></polyline>
+              </svg>
+            </span>
+            <span class="tile-body">
+              <span class="tile-title" data-i18n="read_from_image">画像から読み取る</span>
+              <span class="tile-desc" data-i18n="image_scan_desc">クリックまたはドロップ / 6段階補正解析</span>
+            </span>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="9 18 15 12 9 6"></polyline>
+            </svg>
+          </button>
+          <input type="file" id="file-input" accept="image/*" class="hidden">
+
+          <!-- 2-Up Bento Action Tiles -->
+          <div class="bento-row-2">
+            <button id="open-generator-btn" class="bento-tile-btn" type="button">
+              <div class="tile-top-row">
+                <span class="tile-icon" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+                    <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+                    <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+                    <line x1="17" y1="14" x2="17" y2="20"></line>
+                    <line x1="14" y1="17" x2="20" y2="17"></line>
+                  </svg>
+                </span>
+                <span class="count-pill">3 TYPES</span>
+              </div>
+              <div class="tile-body">
+                <span class="tile-title" data-i18n="create">QRコード作成</span>
+                <span class="tile-desc" data-i18n="create_desc">URL・Wi-Fi・連絡先</span>
+              </div>
+            </button>
+
+            <button id="open-history-btn" class="bento-tile-btn" type="button">
+              <div class="tile-top-row">
+                <span class="tile-icon" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="9"></circle>
+                    <polyline points="12 7 12 12 15 15"></polyline>
+                  </svg>
+                </span>
+                <span id="history-count-badge" class="count-pill">0</span>
+              </div>
+              <div class="tile-body">
+                <span class="tile-title" data-i18n="history">スキャン履歴</span>
+                <span class="tile-desc" data-i18n="history_desc">最大100件をローカル保存</span>
+              </div>
+            </button>
+          </div>
+
+          <!-- Latest Scan Summary Bento Card -->
+          <section class="bento-card recent-card" aria-label="Latest scan">
+            <div class="recent-header">
+              <span class="card-kicker" data-i18n="latest_scan">LATEST SCAN</span>
+              <button id="recent-open-btn" class="text-link-btn hidden" type="button" data-i18n="view_details">詳細を見る</button>
+            </div>
+            <div id="recent-preview-text" class="recent-preview" data-i18n="no_recent_scan">スキャン履歴はまだありません</div>
+          </section>
+        </div>
+      </div>
+    </main>
+
+    <!-- RESULT SCREEN -->
+    <section id="result-screen" class="screen" aria-label="Scan Result">
+      <div class="sub-header">
+        <div class="sub-header-left">
+          <button class="back-btn" type="button" data-nav="scanner-screen">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="15 18 9 12 15 6"></polyline>
+            </svg>
+            <span data-i18n="back">戻る</span>
+          </button>
+          <h1 class="screen-title" data-i18n="result_title">検出結果</h1>
+        </div>
+        <span id="result-type-badge" class="type-badge">TEXT</span>
+      </div>
+
+      <div class="result-grid">
+        <div id="special-action-area" class="bento-card special-card"></div>
+
+        <div class="bento-card payload-card">
+          <div class="payload-head">
+            <span class="card-kicker" data-i18n="raw_payload">RAW DATA</span>
+            <span id="result-char-count" class="count-pill">0 chars</span>
+          </div>
+          <textarea id="result-text" readonly aria-label="Scanned content"></textarea>
+          <div class="action-bar">
+            <button id="open-url-btn" class="btn btn-primary hidden" type="button">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+                <polyline points="15 3 21 3 21 9"></polyline>
+                <line x1="10" y1="14" x2="21" y2="3"></line>
+              </svg>
+              <span data-i18n="open_url">URLを開く</span>
+            </button>
+            <button id="copy-result-btn" class="btn btn-secondary" type="button">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+              </svg>
+              <span data-i18n="copy_result">結果をコピー</span>
+            </button>
+            <button id="resume-scanner-btn" class="btn btn-secondary" type="button" data-i18n="resume">スキャン再開</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- GENERATOR SCREEN -->
+    <section id="generator-screen" class="screen" aria-label="QR Generator">
+      <div class="sub-header">
+        <div class="sub-header-left">
+          <button class="back-btn" type="button" data-nav="scanner-screen">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="15 18 9 12 15 6"></polyline>
+            </svg>
+            <span data-i18n="back">戻る</span>
+          </button>
+          <h1 class="screen-title" data-i18n="generator_title">QRコード作成</h1>
+        </div>
+      </div>
+
+      <div class="generator-grid">
+        <div class="bento-card bento-card-pad form-stack">
+          <div class="segmented full" role="tablist" aria-label="QR code type">
+            <button class="seg-btn active" type="button" data-qr-type="url" data-i18n="type_url">URL / テキスト</button>
+            <button class="seg-btn" type="button" data-qr-type="wifi" data-i18n="type_wifi">Wi-Fi</button>
+            <button class="seg-btn" type="button" data-qr-type="vcard" data-i18n="type_vcard">連絡先</button>
+          </div>
+
+          <div id="input-url" class="form-stack">
+            <div class="field">
+              <label class="field-label" for="qr-input-url" data-i18n="label_url">URL またはテキスト</label>
+              <input type="text" id="qr-input-url" class="input" value="https://" placeholder="https://example.com" data-i18n-placeholder="placeholder_url">
+            </div>
+          </div>
+
+          <div id="input-wifi" class="form-stack hidden">
+            <div class="field">
+              <label class="field-label" for="wifi-ssid" data-i18n="placeholder_ssid">ネットワーク名 (SSID)</label>
+              <input type="text" id="wifi-ssid" class="input" placeholder="ネットワーク名 (SSID)" data-i18n-placeholder="placeholder_ssid">
+            </div>
+            <div class="field">
+              <label class="field-label" for="wifi-pass" data-i18n="placeholder_pass">パスワード</label>
+              <input type="text" id="wifi-pass" class="input" placeholder="パスワード" data-i18n-placeholder="placeholder_pass">
+            </div>
+            <div class="field">
+              <label class="field-label" for="wifi-type" data-i18n="label_security">セキュリティ</label>
+              <select id="wifi-type" class="select">
+                <option value="WPA">WPA / WPA2 / WPA3</option>
+                <option value="WEP">WEP</option>
+                <option value="nopass" data-i18n="no_pass">なし</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="input-vcard" class="form-stack hidden">
+            <div class="field">
+              <label class="field-label" for="vc-name" data-i18n="placeholder_name">名前</label>
+              <input type="text" id="vc-name" class="input" placeholder="名前" data-i18n-placeholder="placeholder_name">
+            </div>
+            <div class="field">
+              <label class="field-label" for="vc-tel" data-i18n="placeholder_tel">電話番号</label>
+              <input type="tel" id="vc-tel" class="input" placeholder="電話番号" data-i18n-placeholder="placeholder_tel">
+            </div>
+            <div class="field">
+              <label class="field-label" for="vc-email" data-i18n="placeholder_email">メールアドレス</label>
+              <input type="email" id="vc-email" class="input" placeholder="メールアドレス" data-i18n-placeholder="placeholder_email">
+            </div>
+          </div>
+
+          <button id="generate-qr-btn" class="btn btn-primary btn-full" type="button" data-i18n="generate_btn">QRコードを生成</button>
         </div>
 
-        <div class="bottom-ui">
-            <p data-i18n="scan_guide">QRコードを枠内に写すか、画像を選択してください</p>
-            <div class="btn-row">
-                <button class="btn-blue" onclick="switchScreen('generator-screen')" data-i18n="create">作成</button>
-                <button class="btn-gray" onclick="showHistory()" data-i18n="history">履歴</button>
-                <button class="btn-blue" onclick="document.getElementById('file-input').click()"
-                    style="grid-column: span 2;" data-i18n="read_from_image">🖼️ 画像から読み取る</button>
+        <div class="bento-card qr-preview-card">
+          <span class="card-kicker" data-i18n="preview_kicker">PREVIEW</span>
+          <div id="qr-stage" class="qr-stage empty">
+            <div id="qr-placeholder" class="qr-placeholder">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+                <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+                <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+                <rect x="14" y="14" width="3" height="3"></rect>
+                <rect x="18" y="18" width="3" height="3"></rect>
+              </svg>
+              <span data-i18n="qr_empty_hint">内容を入力して生成してください</span>
             </div>
-            <input type="file" id="file-input" accept="image/*" style="display:none;" onchange="readImage(event)">
+            <div id="qrcode-output"></div>
+          </div>
+
+          <div id="qr-preview-actions" class="qr-preview-actions hidden">
+            <button id="save-qr-btn" class="btn btn-primary btn-sm" type="button" data-i18n="save_image">PNGを保存</button>
+            <button id="copy-generated-btn" class="btn btn-secondary btn-sm" type="button" data-i18n="copy">コピー</button>
+          </div>
         </div>
+      </div>
+    </section>
+
+    <!-- HISTORY SCREEN -->
+    <section id="history-screen" class="screen" aria-label="Scan History">
+      <div class="sub-header">
+        <div class="sub-header-left">
+          <button class="back-btn" type="button" data-nav="scanner-screen">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="15 18 9 12 15 6"></polyline>
+            </svg>
+            <span data-i18n="back">戻る</span>
+          </button>
+          <h1 class="screen-title" data-i18n="history_title">スキャン履歴</h1>
+        </div>
+        <button id="clear-history-btn" class="btn btn-danger-soft btn-sm" type="button" data-i18n="clear_history">全削除</button>
+      </div>
+
+      <div class="history-toolbar">
+        <div class="search-wrap">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input type="search" id="history-search" class="input search-input" placeholder="履歴を検索" data-i18n-placeholder="search_history">
+        </div>
+        <div class="filter-pills" role="group" aria-label="Filter history">
+          <button class="filter-pill active" type="button" data-filter="all" data-i18n="filter_all">すべて</button>
+          <button class="filter-pill" type="button" data-filter="url">URL</button>
+          <button class="filter-pill" type="button" data-filter="wifi">Wi-Fi</button>
+          <button class="filter-pill" type="button" data-filter="vcard">vCard</button>
+          <button class="filter-pill" type="button" data-filter="text" data-i18n="filter_text">テキスト</button>
+        </div>
+      </div>
+
+      <div id="history-list" class="history-list"></div>
+    </section>
+
+    <!-- SETTINGS SCREEN -->
+    <section id="settings-screen" class="screen" aria-label="Settings">
+      <div class="sub-header">
+        <div class="sub-header-left">
+          <button class="back-btn" type="button" data-nav="scanner-screen">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="15 18 9 12 15 6"></polyline>
+            </svg>
+            <span data-i18n="back">戻る</span>
+          </button>
+          <h1 class="screen-title" data-i18n="settings_title">設定</h1>
+        </div>
+      </div>
+
+      <div class="bento-card settings-group">
+        <div class="settings-group-head">
+          <span class="card-kicker" data-i18n="settings_appearance">APPEARANCE</span>
+        </div>
+        <div class="setting-row">
+          <div class="setting-meta">
+            <span class="setting-title" data-i18n="theme_setting">テーマ</span>
+            <span class="setting-desc" data-i18n="theme_desc">システム設定または手動切替</span>
+          </div>
+          <div class="segmented" role="group" aria-label="Theme">
+            <button class="seg-btn" type="button" data-theme-choice="system" data-i18n="theme_system">システム</button>
+            <button class="seg-btn" type="button" data-theme-choice="light" data-i18n="theme_light">ライト</button>
+            <button class="seg-btn" type="button" data-theme-choice="dark" data-i18n="theme_dark">ダーク</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div class="setting-meta">
+            <span class="setting-title" data-i18n="lang_setting">表示言語</span>
+            <span class="setting-desc" data-i18n="lang_desc">UIの表示言語を切り替えます</span>
+          </div>
+          <div class="segmented" role="group" aria-label="Language">
+            <button class="seg-btn" type="button" data-lang-choice="ja">日本語</button>
+            <button class="seg-btn" type="button" data-lang-choice="en">English</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="bento-card settings-group">
+        <div class="settings-group-head">
+          <span class="card-kicker" data-i18n="settings_engine">SCAN ENGINE</span>
+        </div>
+        <div class="setting-row">
+          <div class="setting-meta">
+            <span class="setting-title" data-i18n="precision_setting">高精度マルチパス解析</span>
+            <span class="setting-desc" data-i18n="precision_desc">中央ROI拡大・コントラスト強調・白黒反転QRを自動補正して読み取ります</span>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="set-high-precision" checked>
+            <span class="slider"></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="bento-card settings-group">
+        <div class="settings-group-head">
+          <span class="card-kicker" data-i18n="settings_feedback">SCAN FEEDBACK</span>
+        </div>
+        <div class="setting-row">
+          <div class="setting-meta">
+            <span class="setting-title" data-i18n="sound_setting">スキャン時の音</span>
+            <span class="setting-desc" data-i18n="sound_desc">読み取り完了時にビープ音を鳴らします</span>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="set-sound" checked>
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="setting-row">
+          <div class="setting-meta">
+            <span class="setting-title" data-i18n="vibrate_setting">スキャン時の振動</span>
+            <span class="setting-desc" data-i18n="vibrate_desc">対応端末で読み取り完了時に振動します</span>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="set-vibrate" checked>
+            <span class="slider"></span>
+          </label>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <!-- Confirmation Modal -->
+  <div id="confirm-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card">
+      <h2 id="modal-title" class="modal-title" data-i18n="confirm_delete_title">履歴をすべて削除</h2>
+      <p id="modal-desc" class="modal-desc" data-i18n="confirm_delete_all">保存されている全てのスキャン履歴を削除します。この操作は取り消せません。</p>
+      <div class="modal-actions">
+        <button id="modal-cancel-btn" class="btn btn-secondary btn-sm" type="button" data-i18n="cancel">キャンセル</button>
+        <button id="modal-confirm-btn" class="btn btn-danger-soft btn-sm" type="button" data-i18n="delete">削除する</button>
+      </div>
     </div>
+  </div>
 
-    <div id="result-screen" class="screen">
-        <h2>[ <span data-i18n="result_title">Scan Result</span> ]</h2>
-        <div id="special-action-area" class="special-card"></div>
-        <textarea id="result-text" readonly></textarea>
-        <div class="bottom-ui">
-            <button id="open-url-btn" class="btn-blue" onclick="openURL()" style="display:none;" data-i18n="open_url">🔗
-                URLを開く</button>
-            <button class="btn-green" onclick="copyResult()" data-i18n="copy_result">結果をコピー</button>
-            <button class="btn-gray" onclick="restartScanner()" data-i18n="resume">再開</button>
-        </div>
-    </div>
-
-    <div id="history-screen" class="screen">
-        <h2>[ <span data-i18n="history_title">Scan History</span> ]</h2>
-        <div id="history-list"></div>
-        <div class="bottom-ui">
-            <button class="btn-red" onclick="clearAllHistory()" data-i18n="clear_history">全ての履歴を削除</button>
-            <button class="btn-gray" onclick="switchScreen('scanner-screen')" data-i18n="back">戻る</button>
-        </div>
-    </div>
-
-    <div id="settings-screen" class="screen">
-        <h2>[ <span data-i18n="settings_title">Settings</span> ]</h2>
-        <div class="settings-list">
-            <div class="list-item">
-                <span data-i18n="sound_setting">スキャン時の音</span>
-                <label class="switch">
-                    <input type="checkbox" id="set-sound" checked onchange="saveSettings()">
-                    <span class="slider"></span>
-                </label>
-            </div>
-            <div class="list-item">
-                <span data-i18n="vibrate_setting">スキャン時の振動</span>
-                <label class="switch">
-                    <input type="checkbox" id="set-vibrate" checked onchange="saveSettings()">
-                    <span class="slider"></span>
-                </label>
-            </div>
-        </div>
-        <div class="bottom-ui"><button class="btn-gray" onclick="switchScreen('scanner-screen')"
-                data-i18n="back">戻る</button></div>
-    </div>
-
-    <div id="generator-screen" class="screen">
-        <h2>[ <span data-i18n="generator_title">QR Generator</span> ]</h2>
-
-        <select id="qr-type-select" onchange="updateGeneratorUI()" class="type-select">
-            <option value="url" data-i18n="type_url">🌐 URL / テキスト</option>
-            <option value="wifi" data-i18n="type_wifi">📶 Wi-Fi設定</option>
-            <option value="vcard" data-i18n="type_vcard">👤 連絡先 (vCard)</option>
-        </select>
-
-        <div id="gen-inputs" class="gen-inputs-container">
-            <div id="input-url">
-                <input type="text" id="qr-input-url" value="https://" placeholder="URLを入力"
-                    data-i18n-placeholder="placeholder_url">
-            </div>
-            <div id="input-wifi" style="display:none;">
-                <input type="text" id="wifi-ssid" placeholder="ネットワーク名 (SSID)" data-i18n-placeholder="placeholder_ssid">
-                <input type="text" id="wifi-pass" placeholder="パスワード" data-i18n-placeholder="placeholder_pass">
-                <select id="wifi-type">
-                    <option value="WPA">WPA/WPA2</option>
-                    <option value="WEP">WEP</option>
-                    <option value="nopass" data-i18n="no_pass">なし</option>
-                </select>
-            </div>
-            <div id="input-vcard" style="display:none;">
-                <input type="text" id="vc-name" placeholder="名前" data-i18n-placeholder="placeholder_name">
-                <input type="tel" id="vc-tel" placeholder="電話番号" data-i18n-placeholder="placeholder_tel">
-                <input type="email" id="vc-email" placeholder="メールアドレス" data-i18n-placeholder="placeholder_email">
-            </div>
-        </div>
-
-        <button class="btn-blue" onclick="generateQR()" data-i18n="generate_btn">QRコードを生成</button>
-        <div id="qrcode-output"></div>
-        <button id="save-qr-btn" class="btn-green" onclick="downloadQRImage()"
-            style="display:none; margin-bottom: 10px;" data-i18n="save_image">💾 画像を保存</button>
-        <div style="flex-grow: 1;"></div>
-        <button class="btn-gray" onclick="switchScreen('scanner-screen')" data-i18n="back">戻る</button>
-    </div>
-
-    <script src="script.js?v=2"></script>
+  <script src="script.js?v=4"></script>
 </body>
 
 </html>

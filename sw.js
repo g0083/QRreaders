@@ -1,10 +1,12 @@
-const CACHE_NAME = 'qr-app-v2'; // バージョンを上げてキャッシュを更新
+const CACHE_NAME = 'qrreaders-v4';
 const ASSETS = [
   'index.html',
   'style.css',
-  'script.js',
+  'script.js?v=4',
   'manifest.json',
-  'https://unpkg.com/@zxing/library@latest',
+  'icon.png',
+  'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js',
+  'https://unpkg.com/@zxing/library@0.20.0/umd/index.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js'
 ];
 
@@ -12,6 +14,16 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS))
   );
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+    )
+  );
+  self.clients.claim();
 });
 
 self.addEventListener('fetch', (event) => {
