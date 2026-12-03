@@ -48,7 +48,7 @@
       retry_camera: '再試行',
       scan_guide: 'QRコードを枠内に写すか、タップで再フォーカスできます',
       read_from_image: '画像から読み取る',
-      image_scan_desc: 'クリックまたはドロップ / 6段階補正解析',
+      image_scan_desc: 'クリック・ドロップ・貼付 / 適応二値化・領域分割解析',
       create: 'QRコード作成',
       create_desc: 'URL・Wi-Fi・連絡先',
       history: 'スキャン履歴',
@@ -146,7 +146,7 @@
       retry_camera: 'Retry',
       scan_guide: 'Align a QR code in the frame or tap viewfinder to refocus',
       read_from_image: 'Scan from Image',
-      image_scan_desc: 'Click or drop image / 6-pass decode engine',
+      image_scan_desc: 'Click, drop or paste / Adaptive & tiled decode',
       create: 'Create QR',
       create_desc: 'URL, Wi-Fi, Contact',
       history: 'History',
@@ -970,7 +970,263 @@
       .catch(() => { });
   }
 
-  // --- Multi-Pass Image Decoder (6 Strategies + Quiet-Zone Padding) ---
+  // --- Ultra-High-Precision Multi-Stage Image Decoder ---
+  function yieldToUi() {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  function cloneCanvas(src) {
+    const c = document.createElement('canvas');
+    c.width = src.width;
+    c.height = src.height;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(src, 0, 0);
+    return c;
+  }
+
+  function renderPaddedRegion(img, sx, sy, sw, sh, targetMax, padColor, allowUpscale) {
+    const maxSrc = Math.max(sw, sh);
+    const scale = allowUpscale
+      ? (targetMax / Math.max(1, maxSrc))
+      : Math.min(1, targetMax / Math.max(1, maxSrc));
+    const dw = Math.max(1, Math.round(sw * scale));
+    const dh = Math.max(1, Math.round(sh * scale));
+    const pad = Math.max(24, Math.round(Math.min(dw, dh) * 0.08));
+
+    const c = document.createElement('canvas');
+    c.width = dw + pad * 2;
+    c.height = dh + pad * 2;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.fillStyle = padColor || '#ffffff';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(img, sx, sy, sw, sh, pad, pad, dw, dh);
+    return c;
+  }
+
+  function applyUnsharpMaskInPlace(imageData) {
+    const w = imageData.width;
+    const h = imageData.height;
+    const src = new Uint8ClampedArray(imageData.data);
+    const dst = imageData.data;
+    const amount = 0.65;
+
+    for (let y = 1; y < h - 1; y++) {
+      const row = y * w;
+      for (let x = 1; x < w - 1; x++) {
+        const idx = (row + x) * 4;
+        const up = ((y - 1) * w + x) * 4;
+        const dn = ((y + 1) * w + x) * 4;
+        const lt = (row + x - 1) * 4;
+        const rt = (row + x + 1) * 4;
+
+        for (let ch = 0; ch < 3; ch++) {
+          const sharp = 5 * src[idx + ch] - src[up + ch] - src[dn + ch] - src[lt + ch] - src[rt + ch];
+          const val = src[idx + ch] * (1 - amount) + sharp * amount;
+          dst[idx + ch] = val < 0 ? 0 : (val > 255 ? 255 : val);
+        }
+      }
+    }
+  }
+
+  function applyAdaptiveThresholdInPlace(imageData, tFactor) {
+    // Bradley-Roth integral image local adaptive thresholding
+    const w = imageData.width;
+    const h = imageData.height;
+    const data = imageData.data;
+    const integral = new Int32Array(w * h);
+
+    for (let y = 0; y < h; y++) {
+      let rowSum = 0;
+      const rowOffset = y * w;
+      for (let x = 0; x < w; x++) {
+        const idx = (rowOffset + x) * 4;
+        const luma = (data[idx] * 77 + data[idx + 1] * 150 + data[idx + 2] * 29) >> 8;
+        rowSum += luma;
+        integral[rowOffset + x] = y > 0 ? integral[rowOffset - w + x] + rowSum : rowSum;
+      }
+    }
+
+    const s = Math.max(15, Math.round(Math.min(w, h) / 8));
+    const half = s >> 1;
+    const factor = 1 - (tFactor || 0.15);
+
+    for (let y = 0; y < h; y++) {
+      const y1 = Math.max(0, y - half);
+      const y2 = Math.min(h - 1, y + half);
+      const rowOffset = y * w;
+      for (let x = 0; x < w; x++) {
+        const x1 = Math.max(0, x - half);
+        const x2 = Math.min(w - 1, x + half);
+        const count = (x2 - x1 + 1) * (y2 - y1 + 1);
+
+        let sum = integral[y2 * w + x2];
+        if (y1 > 0) sum -= integral[(y1 - 1) * w + x2];
+        if (x1 > 0) sum -= integral[y2 * w + (x1 - 1)];
+        if (y1 > 0 && x1 > 0) sum += integral[(y1 - 1) * w + (x1 - 1)];
+
+        const idx = (rowOffset + x) * 4;
+        const luma = (data[idx] * 77 + data[idx + 1] * 150 + data[idx + 2] * 29) >> 8;
+        const val = (luma * count) <= (sum * factor) ? 0 : 255;
+        data[idx] = data[idx + 1] = data[idx + 2] = val;
+      }
+    }
+  }
+
+  function applyOtsuThresholdInPlace(imageData) {
+    const data = imageData.data;
+    const len = data.length;
+    const hist = new Int32Array(256);
+    const total = len >> 2;
+
+    for (let i = 0; i < len; i += 4) {
+      const luma = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8;
+      hist[luma]++;
+    }
+
+    let sumAll = 0;
+    for (let i = 0; i < 256; i++) sumAll += i * hist[i];
+
+    let sumB = 0;
+    let wB = 0;
+    let maxVar = -1;
+    let threshold = 128;
+
+    for (let tVal = 0; tVal < 256; tVal++) {
+      wB += hist[tVal];
+      if (wB === 0) continue;
+      const wF = total - wB;
+      if (wF === 0) break;
+      sumB += tVal * hist[tVal];
+      const mB = sumB / wB;
+      const mF = (sumAll - sumB) / wF;
+      const diff = mB - mF;
+      const betweenVar = wB * wF * diff * diff;
+      if (betweenVar > maxVar) {
+        maxVar = betweenVar;
+        threshold = tVal;
+      }
+    }
+
+    for (let i = 0; i < len; i += 4) {
+      const luma = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8;
+      const v = luma > threshold ? 255 : 0;
+      data[i] = data[i + 1] = data[i + 2] = v;
+    }
+  }
+
+  function rotateCanvas(src, degrees) {
+    const rad = (degrees * Math.PI) / 180;
+    const cos = Math.abs(Math.cos(rad));
+    const sin = Math.abs(Math.sin(rad));
+    const nw = Math.max(1, Math.round(src.width * cos + src.height * sin));
+    const nh = Math.max(1, Math.round(src.width * sin + src.height * cos));
+    const c = document.createElement('canvas');
+    c.width = nw;
+    c.height = nh;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, nw, nh);
+    ctx.translate(nw / 2, nh / 2);
+    ctx.rotate(rad);
+    ctx.drawImage(src, -src.width / 2, -src.height / 2);
+    return c;
+  }
+
+  async function tryDecodeCanvas(canvas, useZxing) {
+    if (nativeDetector) {
+      try {
+        const codes = await nativeDetector.detect(canvas);
+        if (codes && codes.length > 0 && codes[0].rawValue) {
+          return codes[0].rawValue;
+        }
+      } catch (e) { }
+    }
+
+    if (typeof jsQR === 'function') {
+      try {
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const res = jsQR(imgData.data, canvas.width, canvas.height, { inversionAttempts: 'attemptBoth' });
+        if (res && res.data) return res.data;
+      } catch (e) { }
+    }
+
+    if (useZxing && zxingReader) {
+      try {
+        const res = await zxingReader.decodeFromImageElement(canvas, zxingHints);
+        if (res && res.getText()) return res.getText();
+      } catch (e) { }
+    }
+
+    return null;
+  }
+
+  async function tryEnhancedPasses(baseCanvas, useZxing) {
+    // 1. Raw canvas
+    let text = await tryDecodeCanvas(baseCanvas, useZxing);
+    if (text) return text;
+
+    // 2. Contrast normalization + Unsharp Mask
+    const sharpCanvas = cloneCanvas(baseCanvas);
+    const sCtx = sharpCanvas.getContext('2d', { willReadFrequently: true });
+    const sData = sCtx.getImageData(0, 0, sharpCanvas.width, sharpCanvas.height);
+    enhanceContrastInPlace(sData);
+    applyUnsharpMaskInPlace(sData);
+    sCtx.putImageData(sData, 0, 0);
+    text = await tryDecodeCanvas(sharpCanvas, useZxing);
+    if (text) return text;
+
+    // 3. Adaptive Local Thresholding (Bradley-Roth, standard shadows t=0.15)
+    const adaptCanvas = cloneCanvas(baseCanvas);
+    const aCtx = adaptCanvas.getContext('2d', { willReadFrequently: true });
+    const aData = aCtx.getImageData(0, 0, adaptCanvas.width, adaptCanvas.height);
+    applyAdaptiveThresholdInPlace(aData, 0.15);
+    aCtx.putImageData(aData, 0, 0);
+    text = await tryDecodeCanvas(adaptCanvas, useZxing);
+    if (text) return text;
+
+    // 4. Adaptive Local Thresholding (sensitive faint print t=0.07)
+    const adaptSoftCanvas = cloneCanvas(baseCanvas);
+    const asCtx = adaptSoftCanvas.getContext('2d', { willReadFrequently: true });
+    const asData = asCtx.getImageData(0, 0, adaptSoftCanvas.width, adaptSoftCanvas.height);
+    applyAdaptiveThresholdInPlace(asData, 0.07);
+    asCtx.putImageData(asData, 0, 0);
+    text = await tryDecodeCanvas(adaptSoftCanvas, false);
+    if (text) return text;
+
+    // 5. Otsu Optimal Global Binarization
+    const otsuCanvas = cloneCanvas(baseCanvas);
+    const oCtx = otsuCanvas.getContext('2d', { willReadFrequently: true });
+    const oData = oCtx.getImageData(0, 0, otsuCanvas.width, otsuCanvas.height);
+    applyOtsuThresholdInPlace(oData);
+    oCtx.putImageData(oData, 0, 0);
+    text = await tryDecodeCanvas(otsuCanvas, useZxing);
+    if (text) return text;
+
+    return null;
+  }
+
+  function buildOverlappingTiles(imgW, imgH, gridN, overlapRatio) {
+    const tiles = [];
+    const stepX = imgW / gridN;
+    const stepY = imgH / gridN;
+    const padX = stepX * overlapRatio;
+    const padY = stepY * overlapRatio;
+
+    for (let gy = 0; gy < gridN; gy++) {
+      for (let gx = 0; gx < gridN; gx++) {
+        const sx = Math.max(0, Math.round(gx * stepX - padX));
+        const sy = Math.max(0, Math.round(gy * stepY - padY));
+        const ex = Math.min(imgW, Math.round((gx + 1) * stepX + padX));
+        const ey = Math.min(imgH, Math.round((gy + 1) * stepY + padY));
+        tiles.push({ sx, sy, sw: Math.max(1, ex - sx), sh: Math.max(1, ey - sy) });
+      }
+    }
+    return tiles;
+  }
+
   function readImageFile(file) {
     if (!file) return;
     stopScanner();
@@ -980,85 +1236,81 @@
     reader.onload = (e) => {
       const img = new Image();
       img.onload = async () => {
+        const iw = img.naturalWidth || img.width;
+        const ih = img.naturalHeight || img.height;
+        const maxOrig = Math.max(iw, ih);
         let decodedText = null;
 
-        // Pass 0: Native BarcodeDetector on padded canvas
-        const pad = Math.max(24, Math.round(Math.min(img.width, img.height) * 0.08));
-        const paddedCanvas = document.createElement('canvas');
-        const pCtx = paddedCanvas.getContext('2d', { willReadFrequently: true });
-        const maxSide = 1400;
-        const scaleDown = Math.min(1, maxSide / Math.max(img.width, img.height));
-        const rw = Math.max(1, Math.round(img.width * scaleDown));
-        const rh = Math.max(1, Math.round(img.height * scaleDown));
-        paddedCanvas.width = rw + pad * 2;
-        paddedCanvas.height = rh + pad * 2;
-        pCtx.fillStyle = '#ffffff';
-        pCtx.fillRect(0, 0, paddedCanvas.width, paddedCanvas.height);
-        pCtx.drawImage(img, pad, pad, rw, rh);
+        try {
+          // Stage 1: Standard full-frame (1400px max, white quiet zone) + all enhancements
+          const baseWhite = renderPaddedRegion(img, 0, 0, iw, ih, 1400, '#ffffff', false);
+          decodedText = await tryEnhancedPasses(baseWhite, true);
 
-        if (nativeDetector) {
-          try {
-            const codes = await nativeDetector.detect(paddedCanvas);
-            if (codes && codes.length > 0 && codes[0].rawValue) {
-              decodedText = codes[0].rawValue;
+          // Stage 2: Dark quiet-zone rescue for inverted dark-mode QR screenshots
+          if (!decodedText) {
+            await yieldToUi();
+            const baseDark = renderPaddedRegion(img, 0, 0, iw, ih, 1200, '#000000', false);
+            decodedText = await tryDecodeCanvas(baseDark, true);
+          }
+
+          // Stage 3: Upscale rescue for small/low-res QR thumbnails or tight crops
+          if (!decodedText && maxOrig < 700) {
+            await yieldToUi();
+            const targetUp = Math.min(1200, Math.max(640, maxOrig * 2.5));
+            const upCanvas = renderPaddedRegion(img, 0, 0, iw, ih, targetUp, '#ffffff', true);
+            decodedText = await tryEnhancedPasses(upCanvas, true);
+          }
+
+          // Stage 4: High-resolution full frame (up to 2400px) + Center 60% crop
+          if (!decodedText && maxOrig > 1200) {
+            await yieldToUi();
+            const hiRes = renderPaddedRegion(img, 0, 0, iw, ih, 2400, '#ffffff', false);
+            decodedText = await tryDecodeCanvas(hiRes, false);
+
+            if (!decodedText) {
+              const cw = Math.round(iw * 0.62);
+              const ch = Math.round(ih * 0.62);
+              const cx = Math.round((iw - cw) / 2);
+              const cy = Math.round((ih - ch) / 2);
+              const centerCanvas = renderPaddedRegion(img, cx, cy, cw, ch, 1200, '#ffffff', false);
+              decodedText = await tryEnhancedPasses(centerCanvas, true);
             }
-          } catch (err) { }
-        }
-
-        // Pass 1 & 2: jsQR on padded image (normal + inverted, then contrast-enhanced)
-        if (!decodedText && typeof jsQR === 'function') {
-          const imgData = pCtx.getImageData(0, 0, paddedCanvas.width, paddedCanvas.height);
-          let res = jsQR(imgData.data, paddedCanvas.width, paddedCanvas.height, { inversionAttempts: 'attemptBoth' });
-          if (res && res.data) {
-            decodedText = res.data;
-          } else {
-            enhanceContrastInPlace(imgData);
-            res = jsQR(imgData.data, paddedCanvas.width, paddedCanvas.height, { inversionAttempts: 'attemptBoth' });
-            if (res && res.data) decodedText = res.data;
           }
-        }
 
-        // Pass 3-6: ZXing TRY_HARDER multi-filter fallback
-        if (!decodedText && zxingReader) {
-          const strategies = [
-            { name: 'Padded', canvas: paddedCanvas },
-            { name: 'Contrast', filter: 'grayscale(100%) contrast(220%)' },
-            { name: 'Invert', filter: 'invert(100%)' },
-            { name: 'Binarize', binarize: true }
-          ];
-
-          for (const strategy of strategies) {
-            try {
-              let source = strategy.canvas;
-              if (!source) {
-                const c = document.createElement('canvas');
-                const ctx = c.getContext('2d', { willReadFrequently: true });
-                c.width = paddedCanvas.width;
-                c.height = paddedCanvas.height;
-                ctx.fillStyle = '#ffffff';
-                ctx.fillRect(0, 0, c.width, c.height);
-                if (strategy.filter) ctx.filter = strategy.filter;
-                ctx.drawImage(img, pad, pad, rw, rh);
-                if (strategy.binarize) {
-                  const id = ctx.getImageData(0, 0, c.width, c.height);
-                  const d = id.data;
-                  for (let i = 0; i < d.length; i += 4) {
-                    const avg = (d[i] + d[i + 1] + d[i + 2]) / 3;
-                    const v = avg > 128 ? 255 : 0;
-                    d[i] = d[i + 1] = d[i + 2] = v;
-                  }
-                  ctx.putImageData(id, 0, 0);
+          // Stage 5: Overlapping tiled grid scan (2x2 then 3x3) for tiny QR inside large photos/screenshots
+          if (!decodedText && maxOrig >= 700) {
+            for (const gridN of [2, 3]) {
+              const tiles = buildOverlappingTiles(iw, ih, gridN, 0.22);
+              for (const tile of tiles) {
+                await yieldToUi();
+                const tileCanvas = renderPaddedRegion(img, tile.sx, tile.sy, tile.sw, tile.sh, 960, '#ffffff', false);
+                decodedText = await tryDecodeCanvas(tileCanvas, false);
+                if (!decodedText) {
+                  // Adaptive threshold on tile for shadowed/glare regions
+                  const tCtx = tileCanvas.getContext('2d', { willReadFrequently: true });
+                  const tData = tCtx.getImageData(0, 0, tileCanvas.width, tileCanvas.height);
+                  applyAdaptiveThresholdInPlace(tData, 0.14);
+                  tCtx.putImageData(tData, 0, 0);
+                  decodedText = await tryDecodeCanvas(tileCanvas, true);
                 }
-                source = c;
+                if (decodedText) break;
               }
-
-              const result = await zxingReader.decodeFromImageElement(source, zxingHints);
-              if (result && result.getText()) {
-                decodedText = result.getText();
-                break;
-              }
-            } catch (err) { }
+              if (decodedText) break;
+            }
           }
+
+          // Stage 6: Rotation rescue (45, 90, 180, 270 degrees)
+          if (!decodedText) {
+            const rotSource = renderPaddedRegion(img, 0, 0, iw, ih, 1000, '#ffffff', false);
+            for (const deg of [45, 90, 180, 270]) {
+              await yieldToUi();
+              const rotated = rotateCanvas(rotSource, deg);
+              decodedText = await tryDecodeCanvas(rotated, true);
+              if (decodedText) break;
+            }
+          }
+        } catch (err) {
+          // Graceful fallback to not-found toast
         }
 
         if (decodedText) {
@@ -1469,6 +1721,22 @@
     imageDropTile.addEventListener('drop', (e) => {
       const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
       if (file) readImageFile(file);
+    });
+
+    // Paste image from clipboard (Ctrl+V / Cmd+V)
+    window.addEventListener('paste', (e) => {
+      const items = e.clipboardData && e.clipboardData.items;
+      if (!items) return;
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].type && items[i].type.startsWith('image/')) {
+          const blob = items[i].getAsFile();
+          if (blob) {
+            e.preventDefault();
+            readImageFile(blob);
+            break;
+          }
+        }
+      }
     });
 
     fileInput.addEventListener('change', (e) => {
