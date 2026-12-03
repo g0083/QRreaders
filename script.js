@@ -1,560 +1,1599 @@
-// グローバル変数の定義
-const videoElement = document.getElementById('video');
-const resultText = document.getElementById('result-text');
-const openUrlBtn = document.getElementById('open-url-btn');
-const zoomSliderContainer = document.getElementById('zoom-slider-container');
-const zoomSlider = document.getElementById('zoom-slider');
-const torchBtn = document.getElementById('torch-btn');
-const specialArea = document.getElementById('special-action-area');
+/* ==========================================================================
+   QRreaders — High-Precision Hybrid Camera Scanner & Swiss Minimal Controller
+   Engines: Native BarcodeDetector + Multi-Pass jsQR (ROI + Contrast + Invert)
+            + ZXing TRY_HARDER QR-only fallback
+   ========================================================================== */
 
-// ZXingの初期化を安全に行う
-let codeReader = null;
-try {
-    if (typeof ZXing !== 'undefined') {
-        codeReader = new ZXing.BrowserMultiFormatReader();
-    } else {
-        console.error("ZXing library is not loaded.");
-        alert("ライブラリの読み込みに失敗しました。インターネット接続を確認してリロードしてください。");
+(function () {
+  'use strict';
+
+  // --- Safe Storage Helper ---
+  const storage = {
+    get(key, fallback) {
+      try {
+        const val = localStorage.getItem(key);
+        return val !== null ? val : fallback;
+      } catch (e) {
+        return fallback;
+      }
+    },
+    set(key, val) {
+      try {
+        localStorage.setItem(key, val);
+      } catch (e) {
+        // Ignore storage errors in restricted contexts
+      }
+    },
+    remove(key) {
+      try {
+        localStorage.removeItem(key);
+      } catch (e) {
+        // Ignore
+      }
     }
-} catch (e) {
-    console.error("Error initializing ZXing:", e);
-}
+  };
 
-let activeVideoTrack = null;
-let isTorchOn = false;
-let isCameraStarting = false;
-
-// --- 多言語設定 ---
-let currentLang = localStorage.getItem('qr_lang') || 'ja';
-
-const translations = {
+  // --- Translations (Zero Emojis) ---
+  const translations = {
     ja: {
-        install_app: "📲 アプリをインストール",
-        scan_guide: "QRコードを枠内に写すか、画像を選択してください",
-        create: "作成",
-        history: "履歴",
-        read_from_image: "🖼️ 画像から読み取る",
-        result_title: "検出結果",
-        open_url: "🔗 URLを開く",
-        copy_result: "結果をコピー",
-        resume: "再開",
-        history_title: "スキャン履歴",
-        clear_history: "全ての履歴を削除",
-        back: "戻る",
-        settings_title: "設定",
-        sound_setting: "スキャン時の音",
-        vibrate_setting: "スキャン時の振動",
-        generator_title: "QRコード作成",
-        type_url: "🌐 URL / テキスト",
-        type_wifi: "📶 Wi-Fi設定",
-        type_vcard: "👤 連絡先 (vCard)",
-        placeholder_url: "URLまたはテキストを入力",
-        placeholder_ssid: "ネットワーク名 (SSID)",
-        placeholder_pass: "パスワード",
-        no_pass: "なし",
-        placeholder_name: "名前",
-        placeholder_tel: "電話番号",
-        placeholder_email: "メールアドレス",
-        generate_btn: "QRコードを生成",
-        save_image: "💾 画像を保存",
-        wifi_info_title: "📶 Wi-Fi接続情報",
-        wifi_pass_label: "パスワード",
-        wifi_pass_none: "(なし)",
-        copy_password: "パスワードをコピー",
-        contact_info_title: "👤 連絡先検出",
-        contact_name: "名前",
-        contact_tel: "電話",
-        save_contact: "連絡先を保存 (.vcf)",
-        no_history: "履歴はありません",
-        copy: "コピー",
-        open: "開く",
-        delete: "削除",
-        confirm_delete_all: "全ての履歴を削除しますか？",
-        input_content: "内容を入力してください",
-        qr_not_found_alert: "QRコードが見つかりませんでした。\n・画像を鮮明にする\n・余白を含めてトリミングする\nなどを試してみてください。",
-        copied: "コピーしました",
-        image_not_found: "保存可能な画像が見つかりませんでした",
-        qr_not_generated: "QRコードが生成されていません",
-        unknown: "不明"
+      brand_sub: 'Scan & Generate Utility',
+      install_desc: 'オフラインでも高速に起動できるアプリとして追加できます',
+      install_app: 'インストール',
+      scanner_kicker: 'LIVE SCANNER',
+      status_initializing: 'カメラ準備中',
+      status_live: '高精度スキャン中',
+      status_standby: '待機中',
+      camera_unavailable_title: 'カメラを起動できませんでした',
+      camera_unavailable_desc: 'ブラウザのカメラ権限を許可するか、画像ファイルからQRコードを読み取ってください。',
+      retry_camera: '再試行',
+      scan_guide: 'QRコードを枠内に写すか、タップで再フォーカスできます',
+      read_from_image: '画像から読み取る',
+      image_scan_desc: 'クリックまたはドロップ / 6段階補正解析',
+      create: 'QRコード作成',
+      create_desc: 'URL・Wi-Fi・連絡先',
+      history: 'スキャン履歴',
+      history_desc: '最大100件をローカル保存',
+      latest_scan: 'LATEST SCAN',
+      view_details: '詳細を見る',
+      no_recent_scan: 'スキャン履歴はまだありません',
+      back: '戻る',
+      result_title: '検出結果',
+      raw_payload: 'RAW DATA',
+      open_url: 'URLを開く',
+      copy_result: '結果をコピー',
+      resume: 'スキャン再開',
+      generator_title: 'QRコード作成',
+      type_url: 'URL / テキスト',
+      type_wifi: 'Wi-Fi',
+      type_vcard: '連絡先',
+      label_url: 'URL またはテキスト',
+      placeholder_url: 'https://example.com',
+      placeholder_ssid: 'ネットワーク名 (SSID)',
+      placeholder_pass: 'パスワード',
+      label_security: 'セキュリティ',
+      no_pass: 'なし',
+      placeholder_name: '名前',
+      placeholder_tel: '電話番号',
+      placeholder_email: 'メールアドレス',
+      generate_btn: 'QRコードを生成',
+      preview_kicker: 'PREVIEW',
+      qr_empty_hint: '内容を入力して生成してください',
+      save_image: 'PNGを保存',
+      copy: 'コピー',
+      history_title: 'スキャン履歴',
+      clear_history: '全削除',
+      search_history: '履歴を検索',
+      filter_all: 'すべて',
+      filter_text: 'テキスト',
+      no_history: '一致する履歴はありません',
+      open: '開く',
+      inspect: '詳細',
+      delete: '削除',
+      settings_title: '設定',
+      settings_appearance: 'APPEARANCE',
+      theme_setting: 'テーマ',
+      theme_desc: 'システム設定または手動切替',
+      theme_system: 'システム',
+      theme_light: 'ライト',
+      theme_dark: 'ダーク',
+      lang_setting: '表示言語',
+      lang_desc: 'UIの表示言語を切り替えます',
+      settings_engine: 'SCAN ENGINE',
+      precision_setting: '高精度マルチパス解析',
+      precision_desc: '中央ROI拡大・コントラスト強調・白黒反転QRを自動補正して読み取ります',
+      settings_feedback: 'SCAN FEEDBACK',
+      sound_setting: 'スキャン時の音',
+      sound_desc: '読み取り完了時にビープ音を鳴らします',
+      vibrate_setting: 'スキャン時の振動',
+      vibrate_desc: '対応端末で読み取り完了時に振動します',
+      wifi_info_title: 'Wi-Fi 接続情報',
+      wifi_ssid_label: 'SSID',
+      wifi_security_label: 'セキュリティ',
+      wifi_pass_label: 'パスワード',
+      wifi_pass_none: '(なし)',
+      copy_password: 'パスワードをコピー',
+      contact_info_title: '連絡先情報 (vCard)',
+      contact_name: '名前',
+      contact_tel: '電話番号',
+      contact_email: 'メール',
+      save_contact: '連絡先を保存 (.vcf)',
+      url_info_title: 'Webリンク検出',
+      url_host_label: 'ドメイン',
+      confirm_delete_title: '履歴をすべて削除',
+      confirm_delete_all: '保存されている全てのスキャン履歴を削除します。この操作は取り消せません。',
+      cancel: 'キャンセル',
+      input_content: '内容を入力してください',
+      qr_not_found_alert: 'QRコードを検出できませんでした。画像を鮮明にするか余白を含めて再試行してください。',
+      copied: 'クリップボードにコピーしました',
+      image_not_found: '保存可能なQR画像が見つかりませんでした',
+      saved_image: 'QRコードをPNGとして保存しました',
+      history_cleared: '履歴をすべて削除しました',
+      decoding_image: '画像を解析中...',
+      refocused: 'フォーカスを再調整しました',
+      unknown: '不明',
+      chars_suffix: '文字'
     },
     en: {
-        install_app: "📲 Install App",
-        scan_guide: "Scan QR code or select an image",
-        create: "Create",
-        history: "History",
-        read_from_image: "🖼️ Image Scan",
-        result_title: "Scan Result",
-        open_url: "🔗 Open URL",
-        copy_result: "Copy Result",
-        resume: "Resume",
-        history_title: "History",
-        clear_history: "Clear All History",
-        back: "Back",
-        settings_title: "Settings",
-        sound_setting: "Scan Sound",
-        vibrate_setting: "Scan Vibrate",
-        generator_title: "QR Generator",
-        type_url: "🌐 URL / Text",
-        type_wifi: "📶 Wi-Fi Config",
-        type_vcard: "👤 Contact (vCard)",
-        placeholder_url: "Enter URL or Text",
-        placeholder_ssid: "Network Name (SSID)",
-        placeholder_pass: "Password",
-        no_pass: "None",
-        placeholder_name: "Name",
-        placeholder_tel: "Phone",
-        placeholder_email: "Email",
-        generate_btn: "Generate QR",
-        save_image: "💾 Save Image",
-        wifi_info_title: "📶 Wi-Fi Info",
-        wifi_pass_label: "Password",
-        wifi_pass_none: "(None)",
-        copy_password: "Copy Password",
-        contact_info_title: "👤 Contact Detect",
-        contact_name: "Name",
-        contact_tel: "Phone",
-        save_contact: "Save Contact (.vcf)",
-        no_history: "No history",
-        copy: "Copy",
-        open: "Open",
-        delete: "Delete",
-        confirm_delete_all: "Delete all history?",
-        input_content: "Please enter content",
-        qr_not_found_alert: "QR code not found.\n- Try sharpening the image\n- Crop with some margin",
-        copied: "Copied to clipboard",
-        image_not_found: "No image found to save",
-        qr_not_generated: "QR Code not generated",
-        unknown: "Unknown"
+      brand_sub: 'Scan & Generate Utility',
+      install_desc: 'Install as a fast, offline-ready app on your device',
+      install_app: 'Install',
+      scanner_kicker: 'LIVE SCANNER',
+      status_initializing: 'Starting camera',
+      status_live: 'Precision scan',
+      status_standby: 'Standby',
+      camera_unavailable_title: 'Camera unavailable',
+      camera_unavailable_desc: 'Allow camera permission in your browser, or scan a QR code directly from an image file.',
+      retry_camera: 'Retry',
+      scan_guide: 'Align a QR code in the frame or tap viewfinder to refocus',
+      read_from_image: 'Scan from Image',
+      image_scan_desc: 'Click or drop image / 6-pass decode engine',
+      create: 'Create QR',
+      create_desc: 'URL, Wi-Fi, Contact',
+      history: 'History',
+      history_desc: 'Up to 100 local records',
+      latest_scan: 'LATEST SCAN',
+      view_details: 'Inspect',
+      no_recent_scan: 'No scans recorded yet',
+      back: 'Back',
+      result_title: 'Scan Result',
+      raw_payload: 'RAW DATA',
+      open_url: 'Open URL',
+      copy_result: 'Copy Result',
+      resume: 'Resume Scan',
+      generator_title: 'QR Generator',
+      type_url: 'URL / Text',
+      type_wifi: 'Wi-Fi',
+      type_vcard: 'Contact',
+      label_url: 'URL or Text',
+      placeholder_url: 'https://example.com',
+      placeholder_ssid: 'Network Name (SSID)',
+      placeholder_pass: 'Password',
+      label_security: 'Security',
+      no_pass: 'None',
+      placeholder_name: 'Name',
+      placeholder_tel: 'Phone Number',
+      placeholder_email: 'Email Address',
+      generate_btn: 'Generate QR Code',
+      preview_kicker: 'PREVIEW',
+      qr_empty_hint: 'Enter details and generate a QR code',
+      save_image: 'Save PNG',
+      copy: 'Copy',
+      history_title: 'Scan History',
+      clear_history: 'Clear All',
+      search_history: 'Search history',
+      filter_all: 'All',
+      filter_text: 'Text',
+      no_history: 'No matching history items',
+      open: 'Open',
+      inspect: 'Inspect',
+      delete: 'Delete',
+      settings_title: 'Settings',
+      settings_appearance: 'APPEARANCE',
+      theme_setting: 'Theme',
+      theme_desc: 'Follow system or choose manually',
+      theme_system: 'System',
+      theme_light: 'Light',
+      theme_dark: 'Dark',
+      lang_setting: 'Language',
+      lang_desc: 'Switch interface language',
+      settings_engine: 'SCAN ENGINE',
+      precision_setting: 'High-Precision Multi-Pass',
+      precision_desc: 'Auto-enhances center ROI, low-contrast lighting, and inverted QR codes',
+      settings_feedback: 'SCAN FEEDBACK',
+      sound_setting: 'Scan Sound',
+      sound_desc: 'Play a short confirmation tone on scan',
+      vibrate_setting: 'Scan Vibration',
+      vibrate_desc: 'Haptic feedback on supported devices',
+      wifi_info_title: 'Wi-Fi Configuration',
+      wifi_ssid_label: 'SSID',
+      wifi_security_label: 'Security',
+      wifi_pass_label: 'Password',
+      wifi_pass_none: '(None)',
+      copy_password: 'Copy Password',
+      contact_info_title: 'Contact Card (vCard)',
+      contact_name: 'Name',
+      contact_tel: 'Phone',
+      contact_email: 'Email',
+      save_contact: 'Save Contact (.vcf)',
+      url_info_title: 'Web Link Detected',
+      url_host_label: 'Domain',
+      confirm_delete_title: 'Clear All History',
+      confirm_delete_all: 'Remove all locally stored scan history items. This cannot be undone.',
+      cancel: 'Cancel',
+      input_content: 'Please enter content first',
+      qr_not_found_alert: 'No QR code detected. Try a sharper image or include a clean margin.',
+      copied: 'Copied to clipboard',
+      image_not_found: 'No generated QR image available to save',
+      saved_image: 'Saved QR code as PNG',
+      history_cleared: 'All history cleared',
+      decoding_image: 'Analyzing image...',
+      refocused: 'Autofocus re-triggered',
+      unknown: 'Unknown',
+      chars_suffix: 'chars'
     }
-};
+  };
 
-function t(key) {
-    return translations[currentLang][key] || key;
-}
-
-function updateLanguage() {
-    document.documentElement.lang = currentLang;
-    // data-i18n属性を持つ要素を更新
-    document.querySelectorAll('[data-i18n]').forEach(el => {
-        const key = el.getAttribute('data-i18n');
-        el.innerText = t(key);
-    });
-    // placeholderを更新
-    document.querySelectorAll('[data-i18n-placeholder]').forEach(el => {
-        const key = el.getAttribute('data-i18n-placeholder');
-        el.placeholder = t(key);
-    });
-    // ボタンのテキスト更新 (EN <-> JP)
-    document.getElementById('lang-btn').innerText = (currentLang === 'ja') ? 'EN' : 'JP';
-
-    // 履歴などの動的コンテンツがあれば再描画
-    if (document.getElementById('history-screen').classList.contains('active')) {
-        showHistory();
+  // --- App State ---
+  let currentLang = storage.get('qr_lang', 'ja');
+  let currentTheme = storage.get('qr_theme', 'system');
+  let settings = { sound: true, vibrate: true, highPrecision: true };
+  try {
+    const savedSettings = JSON.parse(storage.get('qr_settings', 'null'));
+    if (savedSettings && typeof savedSettings === 'object') {
+      settings.sound = savedSettings.sound !== false;
+      settings.vibrate = savedSettings.vibrate !== false;
+      settings.highPrecision = savedSettings.highPrecision !== false;
     }
-}
+  } catch (e) {
+    // Use defaults
+  }
 
-function toggleLanguage() {
-    currentLang = (currentLang === 'ja') ? 'en' : 'ja';
-    localStorage.setItem('qr_lang', currentLang);
-    updateLanguage();
-}
+  let currentScreen = 'scanner-screen';
+  let currentGenType = 'url';
+  let lastGeneratedPayload = '';
+  let currentResultData = '';
+  let historyFilter = 'all';
+  let historySearchQuery = '';
+  let toastTimer = null;
 
-// 設定管理
-const settings = JSON.parse(localStorage.getItem('qr_settings') || '{"sound":true,"vibrate":true}');
+  // --- High-Precision Camera & Decoder State ---
+  let nativeDetector = null;
+  let zxingReader = null;
+  let zxingHints = null;
+  let videoDevices = [];
+  let currentDeviceIndex = 0;
+  let activeStream = null;
+  let activeVideoTrack = null;
+  let isTorchOn = false;
+  let isCameraStarting = false;
+  let isScanningLoopActive = false;
+  let scanLoopTimer = null;
+  let scanFrameCount = 0;
+  let isDecodingFrame = false;
+  let isDetectionLocked = false;
+  let deferredPrompt = null;
 
-// --- 設定保存・読込 ---
-function loadSettings() {
-    document.getElementById('set-sound').checked = settings.sound;
-    document.getElementById('set-vibrate').checked = settings.vibrate;
-    updateLanguage(); // 言語設定の適用
-}
+  // Reusable offscreen canvases for zero-GC frame extraction
+  const workCanvas = document.createElement('canvas');
+  const workCtx = workCanvas.getContext('2d', { willReadFrequently: true });
 
-function saveSettings() {
-    settings.sound = document.getElementById('set-sound').checked;
-    settings.vibrate = document.getElementById('set-vibrate').checked;
-    localStorage.setItem('qr_settings', JSON.stringify(settings));
-}
+  // DOM References
+  const videoElement = document.getElementById('video');
+  const videoContainer = document.getElementById('video-container');
+  const scanOverlay = document.getElementById('scan-overlay');
+  const overlayCtx = scanOverlay.getContext('2d');
+  const focusRing = document.getElementById('focus-ring');
+  const cameraFallback = document.getElementById('camera-fallback');
+  const cameraStatusBadge = document.getElementById('camera-status-badge');
+  const cameraStatusText = document.getElementById('camera-status-text');
+  const cameraResBadge = document.getElementById('camera-res-badge');
+  const engineBadge = document.getElementById('engine-badge');
+  const zoomSliderContainer = document.getElementById('zoom-slider-container');
+  const zoomSlider = document.getElementById('zoom-slider');
+  const zoomValue = document.getElementById('zoom-value');
+  const torchBtn = document.getElementById('torch-btn');
+  const switchCamBtn = document.getElementById('switch-cam-btn');
+  const fileInput = document.getElementById('file-input');
+  const imageDropTile = document.getElementById('image-drop-tile');
+  const resultText = document.getElementById('result-text');
+  const resultTypeBadge = document.getElementById('result-type-badge');
+  const resultCharCount = document.getElementById('result-char-count');
+  const openUrlBtn = document.getElementById('open-url-btn');
+  const specialArea = document.getElementById('special-action-area');
+  const historyList = document.getElementById('history-list');
+  const historyCountBadge = document.getElementById('history-count-badge');
+  const recentPreviewText = document.getElementById('recent-preview-text');
+  const recentOpenBtn = document.getElementById('recent-open-btn');
+  const toastEl = document.getElementById('toast');
+  const confirmModal = document.getElementById('confirm-modal');
 
-// --- フィードバック（音・振動） ---
-function playFeedback() {
-    if (settings.vibrate && navigator.vibrate) try { navigator.vibrate(200); } catch (e) { }
-    if (settings.sound) {
-        try {
-            const ctx = new (window.AudioContext || window.webkitAudioContext)();
-            const osc = ctx.createOscillator(); const gain = ctx.createGain();
-            osc.frequency.setValueAtTime(880, ctx.currentTime);
-            gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.2);
-            osc.connect(gain); gain.connect(ctx.destination);
-            osc.start(); osc.stop(ctx.currentTime + 0.2);
-        } catch (e) { }
+  // --- Helpers ---
+  function t(key) {
+    return (translations[currentLang] && translations[currentLang][key]) || key;
+  }
+
+  function showToast(message) {
+    toastEl.textContent = message;
+    toastEl.classList.add('visible');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      toastEl.classList.remove('visible');
+    }, 2400);
+  }
+
+  function classifyPayload(data) {
+    if (!data) return 'text';
+    if (/^https?:\/\//i.test(data.trim())) return 'url';
+    if (data.startsWith('WIFI:')) return 'wifi';
+    if (data.includes('BEGIN:VCARD')) return 'vcard';
+    return 'text';
+  }
+
+  function copyText(text) {
+    if (!text) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text)
+        .then(() => showToast(t('copied')))
+        .catch(() => fallbackCopy(text));
+    } else {
+      fallbackCopy(text);
     }
-}
+  }
 
-// --- カメラ制御 ---
-async function startScanner() {
-    if (isCameraStarting) return;
-    isCameraStarting = true;
+  function fallbackCopy(text) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
     try {
-        codeReader.reset();
-        const devices = await codeReader.listVideoInputDevices();
-        const backCamera = devices.find(d =>
-            d.label.toLowerCase().includes('back') || d.label.toLowerCase().includes('environment')
-        ) || devices[0];
-
-        await codeReader.decodeFromVideoDevice(backCamera.deviceId, videoElement, (result) => {
-            if (result) { playFeedback(); showResult(result.getText()); }
-        });
-
-        const stream = videoElement.srcObject;
-        if (stream) {
-            activeVideoTrack = stream.getVideoTracks()[0];
-            setTimeout(setupZoomControl, 800);
-        }
-    } catch (err) { console.error(err); }
-    finally { isCameraStarting = false; }
-}
-
-function setupZoomControl() {
-    if (!activeVideoTrack || activeVideoTrack.readyState !== 'live') return;
-    try {
-        const caps = activeVideoTrack.getCapabilities ? activeVideoTrack.getCapabilities() : null;
-        if (caps && 'zoom' in caps) {
-            zoomSlider.min = caps.zoom.min; zoomSlider.max = caps.zoom.max;
-            zoomSlider.step = caps.zoom.step || 0.1;
-            zoomSlider.value = activeVideoTrack.getSettings().zoom || 1;
-            zoomSliderContainer.style.display = 'flex';
-            zoomSlider.oninput = () => {
-                activeVideoTrack.applyConstraints({ advanced: [{ zoom: parseFloat(zoomSlider.value) }] });
-            };
-        }
+      document.execCommand('copy');
+      showToast(t('copied'));
     } catch (e) { }
-}
+    document.body.removeChild(ta);
+  }
 
-function toggleTorch() {
-    if (!activeVideoTrack) return;
-    isTorchOn = !isTorchOn;
-    activeVideoTrack.applyConstraints({ advanced: [{ torch: isTorchOn }] })
-        .then(() => { torchBtn.style.background = isTorchOn ? "#ff9800" : "rgba(0,0,0,0.6)"; })
-        .catch(() => { isTorchOn = !isTorchOn; });
-}
+  function safeOpenUrl(url) {
+    if (!/^https?:\/\//i.test(url.trim())) return;
+    window.open(url.trim(), '_blank', 'noopener,noreferrer');
+  }
 
-// --- 画像ファイル読込 (強化版) ---
-async function readImage(event) {
-    const file = event.target.files[0];
+  // --- Initialize Decoder Engines ---
+  async function initEngines() {
+    // 1. ZXing QR-only TRY_HARDER reader
+    try {
+      if (typeof ZXing !== 'undefined') {
+        zxingHints = new Map();
+        zxingHints.set(ZXing.DecodeHintType.TRY_HARDER, true);
+        zxingHints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [ZXing.BarcodeFormat.QR_CODE]);
+        zxingReader = new ZXing.BrowserMultiFormatReader(zxingHints);
+      }
+    } catch (e) {
+      zxingReader = null;
+    }
+
+    // 2. Hardware-accelerated native BarcodeDetector API (when supported)
+    try {
+      if ('BarcodeDetector' in window) {
+        const formats = typeof window.BarcodeDetector.getSupportedFormats === 'function'
+          ? await window.BarcodeDetector.getSupportedFormats()
+          : ['qr_code'];
+        if (formats.includes('qr_code')) {
+          nativeDetector = new window.BarcodeDetector({ formats: ['qr_code'] });
+        }
+      }
+    } catch (e) {
+      nativeDetector = null;
+    }
+
+    updateEngineBadge();
+  }
+
+  function updateEngineBadge() {
+    if (!engineBadge) return;
+    const mode = settings.highPrecision ? 'ROI+ENHANCE' : 'FAST';
+    if (nativeDetector) {
+      engineBadge.textContent = `NATIVE + ${mode}`;
+    } else if (typeof jsQR === 'function') {
+      engineBadge.textContent = `JSQR + ${mode}`;
+    } else {
+      engineBadge.textContent = 'ZXING QR';
+    }
+  }
+
+  // --- Theme Management ---
+  const darkMediaQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+
+  function applyTheme() {
+    const resolved = currentTheme === 'system'
+      ? (darkMediaQuery && darkMediaQuery.matches ? 'dark' : 'light')
+      : currentTheme;
+
+    document.documentElement.setAttribute('data-theme', resolved);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', resolved === 'dark' ? '#09090b' : '#f4f5f7');
+    }
+
+    document.querySelectorAll('[data-theme-choice]').forEach((btn) => {
+      btn.classList.toggle('active', btn.getAttribute('data-theme-choice') === currentTheme);
+    });
+
+    const quickIcon = document.getElementById('theme-quick-icon');
+    if (quickIcon) {
+      if (resolved === 'dark') {
+        quickIcon.innerHTML = '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>';
+      } else {
+        quickIcon.innerHTML = '<circle cx="12" cy="12" r="4"></circle><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path><path d="m6.34 17.66-1.41 1.41"></path><path d="m19.07 4.93-1.41 1.41"></path>';
+      }
+    }
+  }
+
+  function setTheme(theme) {
+    currentTheme = theme;
+    storage.set('qr_theme', theme);
+    applyTheme();
+  }
+
+  function cycleTheme() {
+    const resolved = document.documentElement.getAttribute('data-theme');
+    setTheme(resolved === 'dark' ? 'light' : 'dark');
+  }
+
+  if (darkMediaQuery && darkMediaQuery.addEventListener) {
+    darkMediaQuery.addEventListener('change', () => {
+      if (currentTheme === 'system') applyTheme();
+    });
+  }
+
+  // --- Language Management ---
+  function updateLanguage() {
+    document.documentElement.lang = currentLang;
+    document.querySelectorAll('[data-i18n]').forEach((el) => {
+      const key = el.getAttribute('data-i18n');
+      el.textContent = t(key);
+    });
+    document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => {
+      const key = el.getAttribute('data-i18n-placeholder');
+      el.setAttribute('placeholder', t(key));
+    });
+
+    const langBtn = document.getElementById('lang-btn');
+    if (langBtn) langBtn.textContent = currentLang === 'ja' ? 'EN' : 'JA';
+
+    document.querySelectorAll('[data-lang-choice]').forEach((btn) => {
+      btn.classList.toggle('active', btn.getAttribute('data-lang-choice') === currentLang);
+    });
+
+    updateHomeHistorySummary();
+    if (currentScreen === 'history-screen') renderHistory();
+    if (currentScreen === 'result-screen' && currentResultData) {
+      renderResultDetails(currentResultData);
+    }
+  }
+
+  function setLanguage(lang) {
+    currentLang = lang;
+    storage.set('qr_lang', lang);
+    updateLanguage();
+  }
+
+  // --- Feedback ---
+  function playFeedback() {
+    if (settings.vibrate && navigator.vibrate) {
+      try { navigator.vibrate(140); } catch (e) { }
+    }
+    if (settings.sound) {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(920, ctx.currentTime);
+        gain.gain.setValueAtTime(0.15, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.14);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.14);
+      } catch (e) { }
+    }
+  }
+
+  // --- History Storage ---
+  function getHistory() {
+    try {
+      const parsed = JSON.parse(storage.get('qr_history', '[]'));
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function saveHistory(list) {
+    storage.set('qr_history', JSON.stringify(list.slice(0, 100)));
+    updateHomeHistorySummary();
+  }
+
+  function addToHistory(data) {
+    const history = getHistory();
+    history.unshift({
+      id: Date.now(),
+      data: data,
+      date: new Date().toLocaleString()
+    });
+    saveHistory(history);
+  }
+
+  function updateHomeHistorySummary() {
+    const history = getHistory();
+    historyCountBadge.textContent = String(history.length);
+    if (history.length > 0) {
+      recentPreviewText.textContent = history[0].data;
+      recentOpenBtn.classList.remove('hidden');
+    } else {
+      recentPreviewText.textContent = t('no_recent_scan');
+      recentOpenBtn.classList.add('hidden');
+    }
+  }
+
+  // --- Adaptive Contrast Normalization (Fast Grayscale Histogram Stretch) ---
+  function enhanceContrastInPlace(imageData) {
+    const data = imageData.data;
+    const len = data.length;
+    let minLuma = 255;
+    let maxLuma = 0;
+
+    // Sample every 4th pixel for fast min/max bounds
+    for (let i = 0; i < len; i += 16) {
+      const luma = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8;
+      if (luma < minLuma) minLuma = luma;
+      if (luma > maxLuma) maxLuma = luma;
+    }
+
+    const range = maxLuma - minLuma;
+    if (range < 18) return; // Uniform frame, skip
+
+    // Trim 5% tails to ignore specular glare pixels
+    const low = minLuma + range * 0.05;
+    const high = maxLuma - range * 0.05;
+    const scale = 255 / Math.max(1, high - low);
+
+    for (let i = 0; i < len; i += 4) {
+      const luma = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8;
+      let stretched = (luma - low) * scale;
+      if (stretched < 0) stretched = 0;
+      else if (stretched > 255) stretched = 255;
+      data[i] = data[i + 1] = data[i + 2] = stretched;
+    }
+  }
+
+  // --- Detection Polygon Flash Overlay ---
+  function clearOverlay() {
+    overlayCtx.clearRect(0, 0, scanOverlay.width, scanOverlay.height);
+    videoContainer.classList.remove('is-locked');
+  }
+
+  function drawDetectionPolygon(points, srcWidth, srcHeight, offsetX, offsetY) {
+    if (!points || points.length < 4 || !videoElement.videoWidth || !videoElement.videoHeight) return;
+
+    const rect = videoContainer.getBoundingClientRect();
+    scanOverlay.width = Math.max(1, Math.round(rect.width));
+    scanOverlay.height = Math.max(1, Math.round(rect.height));
+
+    const vw = videoElement.videoWidth;
+    const vh = videoElement.videoHeight;
+    // Map video coordinates to object-fit: cover viewport coordinates
+    const scale = Math.max(scanOverlay.width / vw, scanOverlay.height / vh);
+    const renderedW = vw * scale;
+    const renderedH = vh * scale;
+    const cropX = (renderedW - scanOverlay.width) / 2;
+    const cropY = (renderedH - scanOverlay.height) / 2;
+
+    const mapPt = (pt) => {
+      const vx = offsetX + pt.x * (srcWidth > 0 ? srcWidth : 1);
+      const vy = offsetY + pt.y * (srcHeight > 0 ? srcHeight : 1);
+      return {
+        x: vx * scale - cropX,
+        y: vy * scale - cropY
+      };
+    };
+
+    const mapped = points.map(mapPt);
+    overlayCtx.clearRect(0, 0, scanOverlay.width, scanOverlay.height);
+    overlayCtx.beginPath();
+    overlayCtx.moveTo(mapped[0].x, mapped[0].y);
+    for (let i = 1; i < mapped.length; i++) {
+      overlayCtx.lineTo(mapped[i].x, mapped[i].y);
+    }
+    overlayCtx.closePath();
+    overlayCtx.fillStyle = 'rgba(59, 130, 246, 0.22)';
+    overlayCtx.fill();
+    overlayCtx.lineWidth = 3;
+    overlayCtx.strokeStyle = '#3b82f6';
+    overlayCtx.stroke();
+    videoContainer.classList.add('is-locked');
+  }
+
+  function handleCameraDetection(text, polygonInfo) {
+    if (isDetectionLocked || !text) return;
+    isDetectionLocked = true;
+    playFeedback();
+
+    if (polygonInfo && polygonInfo.points) {
+      drawDetectionPolygon(
+        polygonInfo.points,
+        polygonInfo.scaleX,
+        polygonInfo.scaleY,
+        polygonInfo.offsetX,
+        polygonInfo.offsetY
+      );
+      setTimeout(() => {
+        clearOverlay();
+        showResult(text, true);
+        isDetectionLocked = false;
+      }, 170);
+    } else {
+      showResult(text, true);
+      isDetectionLocked = false;
+    }
+  }
+
+  // --- Multi-Pass Real-Time Frame Decoder ---
+  async function decodeCurrentVideoFrame() {
+    if (!isScanningLoopActive || isDecodingFrame || isDetectionLocked) return;
+    if (!videoElement || videoElement.readyState < 2) return;
+    const vw = videoElement.videoWidth;
+    const vh = videoElement.videoHeight;
+    if (!vw || !vh) return;
+
+    isDecodingFrame = true;
+    scanFrameCount++;
+
+    try {
+      // Pass 1: Hardware Native BarcodeDetector directly on full live video (fastest & handles angle/blur)
+      if (nativeDetector) {
+        try {
+          const barcodes = await nativeDetector.detect(videoElement);
+          if (barcodes && barcodes.length > 0 && barcodes[0].rawValue) {
+            handleCameraDetection(barcodes[0].rawValue, {
+              points: barcodes[0].cornerPoints,
+              scaleX: 1,
+              scaleY: 1,
+              offsetX: 0,
+              offsetY: 0
+            });
+            return;
+          }
+        } catch (e) {
+          // Fall through to canvas passes
+        }
+      }
+
+      const passIndex = settings.highPrecision ? (scanFrameCount % 3) : (scanFrameCount % 2);
+
+      // Compute Center ROI (66% square matching the viewfinder reticle) vs Full Frame
+      let sx = 0;
+      let sy = 0;
+      let sw = vw;
+      let sh = vh;
+      let maxDim = 800;
+
+      if (passIndex === 0 || passIndex === 1) {
+        // Center ROI high-density crop for small/distant QR codes
+        const side = Math.round(Math.min(vw, vh) * 0.68);
+        sx = Math.round((vw - side) / 2);
+        sy = Math.round((vh - side) / 2);
+        sw = side;
+        sh = side;
+        maxDim = 680;
+      } else {
+        // Full-frame pass for off-center or close-up QR codes
+        maxDim = 880;
+      }
+
+      const ratio = Math.min(1, maxDim / Math.max(sw, sh));
+      const dw = Math.max(1, Math.round(sw * ratio));
+      const dh = Math.max(1, Math.round(sh * ratio));
+
+      if (workCanvas.width !== dw || workCanvas.height !== dh) {
+        workCanvas.width = dw;
+        workCanvas.height = dh;
+      }
+
+      workCtx.drawImage(videoElement, sx, sy, sw, sh, 0, 0, dw, dh);
+
+      // Pass 2: Native detector on cropped ROI (rescues tiny distant QR codes)
+      if (nativeDetector && passIndex === 0) {
+        try {
+          const roiCodes = await nativeDetector.detect(workCanvas);
+          if (roiCodes && roiCodes.length > 0 && roiCodes[0].rawValue) {
+            handleCameraDetection(roiCodes[0].rawValue, {
+              points: roiCodes[0].cornerPoints,
+              scaleX: sw / dw,
+              scaleY: sh / dh,
+              offsetX: sx,
+              offsetY: sy
+            });
+            return;
+          }
+        } catch (e) { }
+      }
+
+      // Pass 3: jsQR with attemptBoth (reads normal + inverted dark-mode QR codes)
+      if (typeof jsQR === 'function') {
+        const imageData = workCtx.getImageData(0, 0, dw, dh);
+        if (settings.highPrecision && passIndex === 1) {
+          // Adaptive luma contrast boost for glare, shadows, or faded print
+          enhanceContrastInPlace(imageData);
+        }
+        const code = jsQR(imageData.data, dw, dh, { inversionAttempts: 'attemptBoth' });
+        if (code && code.data) {
+          const loc = code.location;
+          const pts = loc ? [
+            loc.topLeftCorner,
+            loc.topRightCorner,
+            loc.bottomRightCorner,
+            loc.bottomLeftCorner
+          ] : null;
+          handleCameraDetection(code.data, {
+            points: pts,
+            scaleX: sw / dw,
+            scaleY: sh / dh,
+            offsetX: sx,
+            offsetY: sy
+          });
+          return;
+        }
+      }
+
+      // Pass 4: ZXing TRY_HARDER QR-only fallback on every 4th frame
+      if (zxingReader && settings.highPrecision && scanFrameCount % 4 === 0) {
+        try {
+          const result = await zxingReader.decodeFromImageElement(workCanvas, zxingHints);
+          if (result && result.getText()) {
+            handleCameraDetection(result.getText(), null);
+            return;
+          }
+        } catch (e) { }
+      }
+    } finally {
+      isDecodingFrame = false;
+    }
+  }
+
+  function scheduleNextFrame() {
+    if (!isScanningLoopActive) return;
+    const intervalMs = settings.highPrecision ? 75 : 100;
+    scanLoopTimer = setTimeout(async () => {
+      await decodeCurrentVideoFrame();
+      if (isScanningLoopActive) scheduleNextFrame();
+    }, intervalMs);
+  }
+
+  // --- Camera Hardware Control (High-Res + Continuous Autofocus) ---
+  function setCameraStatus(state) {
+    cameraStatusBadge.classList.toggle('live', state === 'live');
+    videoContainer.classList.toggle('is-live', state === 'live');
+    if (state === 'live') {
+      cameraStatusText.textContent = t('status_live');
+      cameraFallback.classList.add('hidden');
+    } else if (state === 'init') {
+      cameraStatusText.textContent = t('status_initializing');
+      cameraFallback.classList.add('hidden');
+    } else {
+      cameraStatusText.textContent = t('status_standby');
+      cameraResBadge.textContent = '';
+      cameraFallback.classList.remove('hidden');
+    }
+  }
+
+  function stopScanner() {
+    isScanningLoopActive = false;
+    clearTimeout(scanLoopTimer);
+    clearOverlay();
+
+    if (isTorchOn && activeVideoTrack) {
+      try {
+        activeVideoTrack.applyConstraints({ advanced: [{ torch: false }] });
+      } catch (e) { }
+      isTorchOn = false;
+      torchBtn.classList.remove('active');
+    }
+
+    if (activeStream) {
+      activeStream.getTracks().forEach((track) => {
+        try { track.stop(); } catch (e) { }
+      });
+      activeStream = null;
+    }
+
+    videoElement.srcObject = null;
+    activeVideoTrack = null;
+    zoomSliderContainer.classList.remove('visible');
+  }
+
+  async function applyOpticalEnhancements(track) {
+    if (!track || !track.getCapabilities) return;
+    try {
+      const caps = track.getCapabilities();
+      const advanced = [];
+
+      if (caps.focusMode && caps.focusMode.includes('continuous')) {
+        advanced.push({ focusMode: 'continuous' });
+      }
+      if (caps.exposureMode && caps.exposureMode.includes('continuous')) {
+        advanced.push({ exposureMode: 'continuous' });
+      }
+      if (caps.whiteBalanceMode && caps.whiteBalanceMode.includes('continuous')) {
+        advanced.push({ whiteBalanceMode: 'continuous' });
+      }
+
+      if (advanced.length > 0) {
+        await track.applyConstraints({ advanced });
+      }
+
+      if ('zoom' in caps) {
+        zoomSlider.min = caps.zoom.min;
+        zoomSlider.max = caps.zoom.max;
+        zoomSlider.step = caps.zoom.step || 0.1;
+        const currentZoom = (track.getSettings && track.getSettings().zoom) || caps.zoom.min || 1;
+        zoomSlider.value = currentZoom;
+        zoomValue.textContent = Number(currentZoom).toFixed(1) + 'x';
+        zoomSliderContainer.classList.add('visible');
+      }
+    } catch (e) {
+      // Unsupported optical capability — ignore gracefully
+    }
+  }
+
+  async function triggerTapFocus(clientX, clientY) {
+    if (!activeVideoTrack || currentScreen !== 'scanner-screen') return;
+    const rect = videoContainer.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
+
+    focusRing.style.left = `${x}px`;
+    focusRing.style.top = `${y}px`;
+    focusRing.classList.add('active');
+    setTimeout(() => focusRing.classList.remove('active'), 420);
+
+    try {
+      const caps = activeVideoTrack.getCapabilities ? activeVideoTrack.getCapabilities() : null;
+      if (caps && caps.focusMode) {
+        if (caps.focusMode.includes('single-shot')) {
+          await activeVideoTrack.applyConstraints({ advanced: [{ focusMode: 'single-shot' }] });
+          setTimeout(() => {
+            if (activeVideoTrack && caps.focusMode.includes('continuous')) {
+              activeVideoTrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => { });
+            }
+          }, 500);
+        } else if (caps.focusMode.includes('continuous')) {
+          await activeVideoTrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+        }
+        showToast(t('refocused'));
+      }
+    } catch (e) { }
+  }
+
+  async function requestCameraStream(preferredDeviceId) {
+    const highResVideo = {
+      width: { ideal: 1920, min: 1280 },
+      height: { ideal: 1080, min: 720 },
+      frameRate: { ideal: 30 }
+    };
+    if (preferredDeviceId) {
+      highResVideo.deviceId = { exact: preferredDeviceId };
+    } else {
+      highResVideo.facingMode = { ideal: 'environment' };
+    }
+
+    try {
+      return await navigator.mediaDevices.getUserMedia({ video: highResVideo, audio: false });
+    } catch (e) {
+      // Fallback to standard constraints if device rejects 1080p
+      const fallbackVideo = preferredDeviceId
+        ? { deviceId: { exact: preferredDeviceId } }
+        : { facingMode: { ideal: 'environment' } };
+      try {
+        return await navigator.mediaDevices.getUserMedia({ video: fallbackVideo, audio: false });
+      } catch (e2) {
+        return await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      }
+    }
+  }
+
+  async function startScanner(preferredDeviceId) {
+    if (isCameraStarting || currentScreen !== 'scanner-screen') return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setCameraStatus('standby');
+      return;
+    }
+
+    isCameraStarting = true;
+    isDetectionLocked = false;
+    setCameraStatus('init');
+
+    try {
+      stopScanner();
+      activeStream = await requestCameraStream(preferredDeviceId);
+      videoElement.srcObject = activeStream;
+      await videoElement.play();
+
+      activeVideoTrack = activeStream.getVideoTracks()[0] || null;
+      if (activeVideoTrack) {
+        const trackSettings = activeVideoTrack.getSettings ? activeVideoTrack.getSettings() : {};
+        if (trackSettings.width && trackSettings.height) {
+          cameraResBadge.textContent = `${trackSettings.width}x${trackSettings.height}`;
+        }
+        await applyOpticalEnhancements(activeVideoTrack);
+      }
+
+      // Refresh camera list after permission is granted
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        videoDevices = devices.filter((d) => d.kind === 'videoinput');
+        switchCamBtn.classList.toggle('hidden', videoDevices.length < 2);
+        if (activeVideoTrack && activeVideoTrack.getSettings) {
+          const activeId = activeVideoTrack.getSettings().deviceId;
+          const idx = videoDevices.findIndex((d) => d.deviceId === activeId);
+          if (idx >= 0) currentDeviceIndex = idx;
+        }
+      } catch (e) { }
+
+      setCameraStatus('live');
+      isScanningLoopActive = true;
+      scanFrameCount = 0;
+      scheduleNextFrame();
+    } catch (err) {
+      stopScanner();
+      setCameraStatus('standby');
+    } finally {
+      isCameraStarting = false;
+    }
+  }
+
+  function toggleTorch() {
+    if (!activeVideoTrack) {
+      showToast(t('status_standby'));
+      return;
+    }
+    const nextState = !isTorchOn;
+    activeVideoTrack.applyConstraints({ advanced: [{ torch: nextState }] })
+      .then(() => {
+        isTorchOn = nextState;
+        torchBtn.classList.toggle('active', isTorchOn);
+      })
+      .catch(() => { });
+  }
+
+  // --- Multi-Pass Image Decoder (6 Strategies + Quiet-Zone Padding) ---
+  function readImageFile(file) {
     if (!file) return;
-    codeReader.reset();
+    stopScanner();
+    showToast(t('decoding_image'));
 
     const reader = new FileReader();
-    reader.onload = async (e) => {
-        const img = new Image();
-        img.onload = async () => {
-            const hints = new Map();
-            hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
-            hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [ZXing.BarcodeFormat.QR_CODE]);
+    reader.onload = (e) => {
+      const img = new Image();
+      img.onload = async () => {
+        let decodedText = null;
 
-            // 試行プロセス：[通常] -> [コントラスト] -> [反転] -> [2倍拡大] -> [2値化]
-            const strategies = [
-                { name: 'Normal', filter: null },
-                { name: 'Contrast', filter: 'grayscale(100%) contrast(200%)' },
-                { name: 'Invert', filter: 'invert(100%)' },
-                { name: 'Scale2x', scale: 2.0 },
-                { name: 'Binarize', binarize: true }
-            ];
+        // Pass 0: Native BarcodeDetector on padded canvas
+        const pad = Math.max(24, Math.round(Math.min(img.width, img.height) * 0.08));
+        const paddedCanvas = document.createElement('canvas');
+        const pCtx = paddedCanvas.getContext('2d', { willReadFrequently: true });
+        const maxSide = 1400;
+        const scaleDown = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const rw = Math.max(1, Math.round(img.width * scaleDown));
+        const rh = Math.max(1, Math.round(img.height * scaleDown));
+        paddedCanvas.width = rw + pad * 2;
+        paddedCanvas.height = rh + pad * 2;
+        pCtx.fillStyle = '#ffffff';
+        pCtx.fillRect(0, 0, paddedCanvas.width, paddedCanvas.height);
+        pCtx.drawImage(img, pad, pad, rw, rh);
 
-            let success = false;
-            for (const strategy of strategies) {
-                try {
-                    let source = img;
+        if (nativeDetector) {
+          try {
+            const codes = await nativeDetector.detect(paddedCanvas);
+            if (codes && codes.length > 0 && codes[0].rawValue) {
+              decodedText = codes[0].rawValue;
+            }
+          } catch (err) { }
+        }
 
-                    // 加工が必要な場合はCanvasを使用
-                    if (strategy.filter || strategy.scale || strategy.binarize) {
-                        const canvas = document.createElement('canvas');
-                        const ctx = canvas.getContext('2d');
-                        const scale = strategy.scale || 1.0;
-                        canvas.width = img.width * scale;
-                        canvas.height = img.height * scale;
+        // Pass 1 & 2: jsQR on padded image (normal + inverted, then contrast-enhanced)
+        if (!decodedText && typeof jsQR === 'function') {
+          const imgData = pCtx.getImageData(0, 0, paddedCanvas.width, paddedCanvas.height);
+          let res = jsQR(imgData.data, paddedCanvas.width, paddedCanvas.height, { inversionAttempts: 'attemptBoth' });
+          if (res && res.data) {
+            decodedText = res.data;
+          } else {
+            enhanceContrastInPlace(imgData);
+            res = jsQR(imgData.data, paddedCanvas.width, paddedCanvas.height, { inversionAttempts: 'attemptBoth' });
+            if (res && res.data) decodedText = res.data;
+          }
+        }
 
-                        // フィルター適用
-                        if (strategy.filter) ctx.filter = strategy.filter;
-                        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        // Pass 3-6: ZXing TRY_HARDER multi-filter fallback
+        if (!decodedText && zxingReader) {
+          const strategies = [
+            { name: 'Padded', canvas: paddedCanvas },
+            { name: 'Contrast', filter: 'grayscale(100%) contrast(220%)' },
+            { name: 'Invert', filter: 'invert(100%)' },
+            { name: 'Binarize', binarize: true }
+          ];
 
-                        // 簡易2値化処理
-                        if (strategy.binarize) {
-                            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-                            const data = imageData.data;
-                            for (let i = 0; i < data.length; i += 4) {
-                                const avg = (data[i] + data[i + 1] + data[i + 2]) / 3;
-                                const val = avg > 128 ? 255 : 0;
-                                data[i] = data[i + 1] = data[i + 2] = val;
-                            }
-                            ctx.putImageData(imageData, 0, 0);
-                        }
-                        source = canvas;
-                    }
-
-                    console.log(`Trying decode strategy: ${strategy.name}`);
-                    const result = await codeReader.decodeFromImageElement(source, hints);
-                    if (result) {
-                        showResult(result.getText());
-                        success = true;
-                        break; // 成功したら終了
-                    }
-                } catch (err) {
-                    // この戦略では失敗、次へ
+          for (const strategy of strategies) {
+            try {
+              let source = strategy.canvas;
+              if (!source) {
+                const c = document.createElement('canvas');
+                const ctx = c.getContext('2d', { willReadFrequently: true });
+                c.width = paddedCanvas.width;
+                c.height = paddedCanvas.height;
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, c.width, c.height);
+                if (strategy.filter) ctx.filter = strategy.filter;
+                ctx.drawImage(img, pad, pad, rw, rh);
+                if (strategy.binarize) {
+                  const id = ctx.getImageData(0, 0, c.width, c.height);
+                  const d = id.data;
+                  for (let i = 0; i < d.length; i += 4) {
+                    const avg = (d[i] + d[i + 1] + d[i + 2]) / 3;
+                    const v = avg > 128 ? 255 : 0;
+                    d[i] = d[i + 1] = d[i + 2] = v;
+                  }
+                  ctx.putImageData(id, 0, 0);
                 }
-            }
+                source = c;
+              }
 
-            if (!success) {
-                alert(t('qr_not_found_alert'));
-                startScanner();
-            }
-            event.target.value = ''; // 入力リセット
-        };
-        img.src = e.target.result;
+              const result = await zxingReader.decodeFromImageElement(source, zxingHints);
+              if (result && result.getText()) {
+                decodedText = result.getText();
+                break;
+              }
+            } catch (err) { }
+          }
+        }
+
+        if (decodedText) {
+          playFeedback();
+          showResult(decodedText, true);
+        } else {
+          showToast(t('qr_not_found_alert'));
+          startScanner();
+        }
+        fileInput.value = '';
+      };
+      img.src = e.target.result;
     };
     reader.readAsDataURL(file);
-}
+  }
 
-// --- 結果表示・フォーマット判別 ---
-function showResult(data) {
-    saveToHistory(data);
+  // --- Result Rendering (XSS-Safe DOM) ---
+  function createKvRow(label, value) {
+    const row = document.createElement('div');
+    row.className = 'kv-row';
+    const k = document.createElement('span');
+    k.className = 'kv-key';
+    k.textContent = label;
+    const v = document.createElement('span');
+    v.className = 'kv-val';
+    v.textContent = value;
+    row.appendChild(k);
+    row.appendChild(v);
+    return row;
+  }
+
+  function renderResultDetails(data) {
+    currentResultData = data;
+    const type = classifyPayload(data);
     resultText.value = data;
+    resultTypeBadge.textContent = type.toUpperCase();
+    resultCharCount.textContent = `${data.length} ${t('chars_suffix')}`;
 
-    specialArea.style.display = 'none';
-    specialArea.innerHTML = "";
-    openUrlBtn.style.display = 'none';
+    specialArea.innerHTML = '';
+    specialArea.classList.remove('visible');
+    openUrlBtn.classList.toggle('hidden', type !== 'url');
 
-    if (data.startsWith('http')) {
-        openUrlBtn.style.display = 'block';
-    } else if (data.startsWith('WIFI:')) {
-        parseWifi(data);
-    } else if (data.includes('BEGIN:VCARD')) {
-        parseVCard(data);
+    if (type === 'url') {
+      let hostname = data;
+      try { hostname = new URL(data.trim()).hostname; } catch (e) { }
+      const head = document.createElement('div');
+      head.className = 'special-header';
+      const title = document.createElement('h2');
+      title.className = 'special-title';
+      title.textContent = t('url_info_title');
+      head.appendChild(title);
+
+      const kv = document.createElement('div');
+      kv.className = 'kv-list';
+      kv.appendChild(createKvRow(t('url_host_label'), hostname));
+
+      specialArea.appendChild(head);
+      specialArea.appendChild(kv);
+      specialArea.classList.add('visible');
+    } else if (type === 'wifi') {
+      const ssidMatch = data.match(/S:([^;]*);/);
+      const typeMatch = data.match(/T:([^;]*);/);
+      const passMatch = data.match(/P:([^;]*);/);
+      const ssid = (ssidMatch && ssidMatch[1]) || t('unknown');
+      const sec = (typeMatch && typeMatch[1]) || 'WPA';
+      const pass = (passMatch && passMatch[1]) || '';
+
+      const head = document.createElement('div');
+      head.className = 'special-header';
+      const title = document.createElement('h2');
+      title.className = 'special-title';
+      title.textContent = t('wifi_info_title');
+      head.appendChild(title);
+
+      const kv = document.createElement('div');
+      kv.className = 'kv-list';
+      kv.appendChild(createKvRow(t('wifi_ssid_label'), ssid));
+      kv.appendChild(createKvRow(t('wifi_security_label'), sec));
+      kv.appendChild(createKvRow(t('wifi_pass_label'), pass || t('wifi_pass_none')));
+
+      specialArea.appendChild(head);
+      specialArea.appendChild(kv);
+
+      if (pass) {
+        const copyPassBtn = document.createElement('button');
+        copyPassBtn.type = 'button';
+        copyPassBtn.className = 'btn btn-primary btn-sm';
+        copyPassBtn.textContent = t('copy_password');
+        copyPassBtn.addEventListener('click', () => copyText(pass));
+        specialArea.appendChild(copyPassBtn);
+      }
+      specialArea.classList.add('visible');
+    } else if (type === 'vcard') {
+      const nameMatch = data.match(/FN:([^\n\r]+)/);
+      const telMatch = data.match(/TEL[^:]*:([^\n\r]+)/);
+      const emailMatch = data.match(/EMAIL[^:]*:([^\n\r]+)/);
+      const name = (nameMatch && nameMatch[1]) || t('unknown');
+      const tel = (telMatch && telMatch[1]) || '-';
+      const email = (emailMatch && emailMatch[1]) || '-';
+
+      const head = document.createElement('div');
+      head.className = 'special-header';
+      const title = document.createElement('h2');
+      title.className = 'special-title';
+      title.textContent = t('contact_info_title');
+      head.appendChild(title);
+
+      const kv = document.createElement('div');
+      kv.className = 'kv-list';
+      kv.appendChild(createKvRow(t('contact_name'), name));
+      kv.appendChild(createKvRow(t('contact_tel'), tel));
+      if (email !== '-') kv.appendChild(createKvRow(t('contact_email'), email));
+
+      const saveVcfBtn = document.createElement('button');
+      saveVcfBtn.type = 'button';
+      saveVcfBtn.className = 'btn btn-primary btn-sm';
+      saveVcfBtn.textContent = t('save_contact');
+      saveVcfBtn.addEventListener('click', () => downloadVCard(data));
+
+      specialArea.appendChild(head);
+      specialArea.appendChild(kv);
+      specialArea.appendChild(saveVcfBtn);
+      specialArea.classList.add('visible');
     }
+  }
+
+  function showResult(data, recordHistory) {
+    if (recordHistory) addToHistory(data);
+    renderResultDetails(data);
     switchScreen('result-screen');
-}
+  }
 
-function parseWifi(data) {
-    const ssidMatch = data.match(/S:([^;]+);/);
-    const passMatch = data.match(/P:([^;]+);/);
-    const ssid = ssidMatch ? ssidMatch[1] : t('unknown');
-    const pass = passMatch ? passMatch[1] : "";
-    specialArea.style.display = 'block';
-    specialArea.innerHTML = `
-        <h3>${t('wifi_info_title')}</h3>
-        <div class="special-info">SSID: <b>${ssid}</b><br>${t('wifi_pass_label')}: <b>${pass || t('wifi_pass_none')}</b></div>
-        <button class="btn-green" onclick="copyText('${pass}')">${t('copy_password')}</button>
-    `;
-}
-
-function parseVCard(data) {
-    const nameMatch = data.match(/FN:([^\n\r]+)/);
-    const telMatch = data.match(/TEL:([^\n\r]+)/);
-    const name = nameMatch ? nameMatch[1] : t('unknown');
-    const tel = telMatch ? telMatch[1] : "";
-    specialArea.style.display = 'block';
-    specialArea.innerHTML = `
-        <h3>${t('contact_info_title')}</h3>
-        <div class="special-info">${t('contact_name')}: <b>${name}</b><br>${t('contact_tel')}: <b>${tel}</b></div>
-        <button class="btn-blue" onclick="downloadVCard('${data.replace(/\n/g, '\\n')}')">${t('save_contact')}</button>
-    `;
-}
-
-function downloadVCard(vcardData) {
-    const blob = new Blob([vcardData.replace(/\\n/g, '\n')], { type: 'text/vcard' });
+  function downloadVCard(vcardData) {
+    const blob = new Blob([vcardData], { type: 'text/vcard;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = url; a.download = 'contact.vcf'; a.click();
-    URL.revokeObjectURL(url);
-}
-
-// --- 画面遷移 ---
-function switchScreen(screenId) {
-    if (isTorchOn) toggleTorch();
-    codeReader.reset();
-    activeVideoTrack = null;
-    zoomSliderContainer.style.display = 'none';
-    document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
-    document.getElementById(screenId).classList.add('active');
-    if (screenId === 'scanner-screen') setTimeout(startScanner, 100);
-    // 履歴画面を開くときは内容を更新（言語変更反映のため）
-    if (screenId === 'history-screen') showHistory();
-}
-
-function restartScanner() { switchScreen('scanner-screen'); }
-
-// --- 履歴管理 ---
-function saveToHistory(data) {
-    let history = JSON.parse(localStorage.getItem('qr_history') || '[]');
-    history.unshift({ id: Date.now(), data: data, date: new Date().toLocaleString() });
-    localStorage.setItem('qr_history', JSON.stringify(history.slice(0, 100)));
-}
-
-function showHistory() {
-    const list = document.getElementById('history-list');
-    const history = JSON.parse(localStorage.getItem('qr_history') || '[]');
-    list.innerHTML = history.length ? '' : `<p style="text-align:center;">${t('no_history')}</p>`;
-    history.forEach(item => {
-        const isUrl = item.data.startsWith('http');
-        const div = document.createElement('div');
-        div.className = 'list-item history-item';
-        div.innerHTML = `
-            <div style="font-size:0.7rem; color:#888;">${item.date}</div>
-            <div class="history-data">${item.data}</div>
-            <div class="btn-row">
-                <button class="btn-green" onclick="copyText('${item.data.replace(/'/g, "\\'")}')">${t('copy')}</button>
-                ${isUrl ? `<button class="btn-blue" onclick="window.open('${item.data}', '_blank')">${t('open')}</button>` : ''}
-                <button class="btn-red" onclick="deleteHistoryItem(${item.id})">${t('delete')}</button>
-            </div>`;
-        list.appendChild(div);
-    });
-    // screen切り替えはswitchScreenで行うのでここではDOM更新のみが望ましいが、既存コードに合わせる
-    // switchScreenから呼ばれる場合もあるため、無限ループ防止が必要だが、
-    // ここでは単純に画面遷移ロジックは呼び出し元に任せるか、DOM更新だけにする。
-    // 元のコードでは switchScreen('history-screen') を呼んでいたが、今回は呼出し元で制御している箇所もある。
-    // ただしボタンから呼ばれる場合は遷移必要。
-    if (!document.getElementById('history-screen').classList.contains('active')) {
-        switchScreen('history-screen');
-    }
-}
-
-function deleteHistoryItem(id) {
-    let history = JSON.parse(localStorage.getItem('qr_history') || '[]');
-    localStorage.setItem('qr_history', JSON.stringify(history.filter(i => i.id !== id)));
-    showHistory();
-}
-
-function clearAllHistory() { if (confirm(t('confirm_delete_all'))) { localStorage.removeItem('qr_history'); showHistory(); } }
-
-// --- 作成機能 ---
-function updateGeneratorUI() {
-    const type = document.getElementById('qr-type-select').value;
-    document.getElementById('input-url').style.display = (type === 'url') ? 'block' : 'none';
-    document.getElementById('input-wifi').style.display = (type === 'wifi') ? 'block' : 'none';
-    document.getElementById('input-vcard').style.display = (type === 'vcard') ? 'block' : 'none';
-    document.getElementById('qrcode-output').innerHTML = "";
-    document.getElementById('save-qr-btn').style.display = 'none';
-}
-
-function generateQR() {
-    const type = document.getElementById('qr-type-select').value;
-    let val = "";
-    if (type === 'url') val = document.getElementById('qr-input-url').value;
-    else if (type === 'wifi') {
-        val = `WIFI:S:${document.getElementById('wifi-ssid').value};T:${document.getElementById('wifi-type').value};P:${document.getElementById('wifi-pass').value};;`;
-    } else if (type === 'vcard') {
-        val = `BEGIN:VCARD\nVERSION:3.0\nFN:${document.getElementById('vc-name').value}\nTEL:${document.getElementById('vc-tel').value}\nEMAIL:${document.getElementById('vc-email').value}\nEND:VCARD`;
-    }
-
-    if (!val || val === "https://") { alert(t('input_content')); return; }
-
-    const output = document.getElementById('qrcode-output');
-    const saveBtn = document.getElementById('save-qr-btn');
-    output.innerHTML = "";
-    saveBtn.style.display = 'none';
-
-    new QRCode(output, { text: val, width: 256, height: 256 });
-
-    // 生成を待機してボタンを表示（モバイル対応強化）
-    let attempts = 0;
-    const checkInterval = setInterval(() => {
-        const img = output.querySelector('img');
-        const canvas = output.querySelector('canvas');
-        const hasContent = output.children.length > 0;
-
-        // より寛容な判定
-        if ((img && (img.src || img.complete)) || canvas || (hasContent && attempts > 5)) {
-            saveBtn.style.display = 'block';
-            clearInterval(checkInterval);
-        }
-        if (++attempts > 30) {
-            if (hasContent) saveBtn.style.display = 'block';
-            clearInterval(checkInterval);
-        }
-    }, 100);
-}
-
-function downloadQRImage() {
-    const output = document.getElementById('qrcode-output');
-    const img = output.querySelector('img');
-    const canvas = output.querySelector('canvas');
-
-    // 元のQRコード画像を取得
-    let sourceImage = null;
-    if (img && img.src) {
-        sourceImage = img;
-    } else if (canvas) {
-        sourceImage = canvas;
-    }
-
-    if (!sourceImage) {
-        alert(t('image_not_found'));
-        return;
-    }
-
-    // 白枠付きの新しいcanvasを作成
-    const padding = 20; // 白枠のサイズ
-    const newCanvas = document.createElement('canvas');
-    const ctx = newCanvas.getContext('2d');
-
-    // QRコードのサイズを取得
-    const qrWidth = sourceImage.width || 256;
-    const qrHeight = sourceImage.height || 256;
-
-    // 白枠を含めたキャンバスサイズ
-    newCanvas.width = qrWidth + (padding * 2);
-    newCanvas.height = qrHeight + (padding * 2);
-
-    // 白背景を塗りつぶし
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, newCanvas.width, newCanvas.height);
-
-    // QRコードを中央に描画
-    if (sourceImage.tagName === 'CANVAS') {
-        ctx.drawImage(sourceImage, padding, padding);
-    } else {
-        // imgの場合は読み込み完了を待つ
-        const tempImg = new Image();
-        tempImg.onload = () => {
-            ctx.drawImage(tempImg, padding, padding, qrWidth, qrHeight);
-            downloadFromCanvas(newCanvas);
-        };
-        tempImg.src = sourceImage.src;
-        return; // onloadでダウンロード処理
-    }
-
-    downloadFromCanvas(newCanvas);
-}
-
-function downloadFromCanvas(canvas) {
-    const dataUrl = canvas.toDataURL("image/png");
-    const a = document.createElement('a');
-    a.href = dataUrl;
-    a.download = 'qrcode.png';
+    a.href = url;
+    a.download = 'contact.vcf';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-}
+    URL.revokeObjectURL(url);
+  }
 
-// --- ユーティリティ ---
-function copyText(text) { navigator.clipboard.writeText(text); alert(t('copied')); }
-function copyResult() { copyText(resultText.value); }
-function openURL() { window.open(resultText.value, '_blank'); }
+  // --- History Rendering ---
+  function renderHistory() {
+    const history = getHistory();
+    const query = historySearchQuery.trim().toLowerCase();
 
-// PWA インストール
-let deferredPrompt;
-window.addEventListener('beforeinstallprompt', (e) => {
-    e.preventDefault(); deferredPrompt = e;
-    document.getElementById('install-area').style.display = 'block';
-});
-document.getElementById('install-button').onclick = async () => {
-    if (deferredPrompt) {
-        deferredPrompt.prompt();
-        await deferredPrompt.userChoice;
-        deferredPrompt = null;
-        document.getElementById('install-area').style.display = 'none';
+    const filtered = history.filter((item) => {
+      const type = classifyPayload(item.data);
+      const matchesType = historyFilter === 'all' || type === historyFilter;
+      const matchesQuery = !query || item.data.toLowerCase().includes(query);
+      return matchesType && matchesQuery;
+    });
+
+    historyList.innerHTML = '';
+
+    if (filtered.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'bento-card empty-state';
+      empty.textContent = t('no_history');
+      historyList.appendChild(empty);
+      return;
     }
-};
 
-window.onload = () => { loadSettings(); startScanner(); };
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+    filtered.forEach((item) => {
+      const type = classifyPayload(item.data);
+      const card = document.createElement('article');
+      card.className = 'history-item';
+
+      const top = document.createElement('div');
+      top.className = 'history-item-top';
+
+      const badge = document.createElement('span');
+      badge.className = 'type-badge';
+      badge.textContent = type.toUpperCase();
+
+      const dateEl = document.createElement('span');
+      dateEl.className = 'history-date';
+      dateEl.textContent = item.date;
+
+      top.appendChild(badge);
+      top.appendChild(dateEl);
+
+      const dataEl = document.createElement('div');
+      dataEl.className = 'history-data';
+      dataEl.textContent = item.data;
+
+      const actions = document.createElement('div');
+      actions.className = 'history-actions';
+
+      const inspectBtn = document.createElement('button');
+      inspectBtn.type = 'button';
+      inspectBtn.className = 'btn btn-secondary btn-sm';
+      inspectBtn.textContent = t('inspect');
+      inspectBtn.addEventListener('click', () => showResult(item.data, false));
+      actions.appendChild(inspectBtn);
+
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'btn btn-secondary btn-sm';
+      copyBtn.textContent = t('copy');
+      copyBtn.addEventListener('click', () => copyText(item.data));
+      actions.appendChild(copyBtn);
+
+      if (type === 'url') {
+        const openBtn = document.createElement('button');
+        openBtn.type = 'button';
+        openBtn.className = 'btn btn-primary btn-sm';
+        openBtn.textContent = t('open');
+        openBtn.addEventListener('click', () => safeOpenUrl(item.data));
+        actions.appendChild(openBtn);
+      }
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn btn-danger-soft btn-sm';
+      delBtn.textContent = t('delete');
+      delBtn.addEventListener('click', () => {
+        const next = getHistory().filter((entry) => entry.id !== item.id);
+        saveHistory(next);
+        renderHistory();
+      });
+      actions.appendChild(delBtn);
+
+      card.appendChild(top);
+      card.appendChild(dataEl);
+      card.appendChild(actions);
+      historyList.appendChild(card);
+    });
+  }
+
+  // --- QR Generator ---
+  function setGeneratorType(type) {
+    currentGenType = type;
+    document.querySelectorAll('[data-qr-type]').forEach((btn) => {
+      btn.classList.toggle('active', btn.getAttribute('data-qr-type') === type);
+    });
+    document.getElementById('input-url').classList.toggle('hidden', type !== 'url');
+    document.getElementById('input-wifi').classList.toggle('hidden', type !== 'wifi');
+    document.getElementById('input-vcard').classList.toggle('hidden', type !== 'vcard');
+  }
+
+  function buildGeneratorPayload() {
+    if (currentGenType === 'url') {
+      const val = document.getElementById('qr-input-url').value.trim();
+      return val === 'https://' ? '' : val;
+    }
+    if (currentGenType === 'wifi') {
+      const ssid = document.getElementById('wifi-ssid').value.trim();
+      if (!ssid) return '';
+      const sec = document.getElementById('wifi-type').value;
+      const pass = document.getElementById('wifi-pass').value;
+      return `WIFI:S:${ssid};T:${sec};P:${pass};;`;
+    }
+    if (currentGenType === 'vcard') {
+      const name = document.getElementById('vc-name').value.trim();
+      const tel = document.getElementById('vc-tel').value.trim();
+      const email = document.getElementById('vc-email').value.trim();
+      if (!name && !tel && !email) return '';
+      return `BEGIN:VCARD\nVERSION:3.0\nFN:${name}\nTEL:${tel}\nEMAIL:${email}\nEND:VCARD`;
+    }
+    return '';
+  }
+
+  function generateQR() {
+    const payload = buildGeneratorPayload();
+    if (!payload) {
+      showToast(t('input_content'));
+      return;
+    }
+
+    const output = document.getElementById('qrcode-output');
+    const stage = document.getElementById('qr-stage');
+    const placeholder = document.getElementById('qr-placeholder');
+    const actions = document.getElementById('qr-preview-actions');
+
+    output.innerHTML = '';
+    lastGeneratedPayload = payload;
+
+    if (typeof QRCode === 'undefined') {
+      showToast(t('image_not_found'));
+      return;
+    }
+
+    new QRCode(output, {
+      text: payload,
+      width: 216,
+      height: 216,
+      colorDark: '#0f172a',
+      colorLight: '#ffffff',
+      correctLevel: QRCode.CorrectLevel.M
+    });
+
+    stage.classList.remove('empty');
+    placeholder.classList.add('hidden');
+    actions.classList.remove('hidden');
+  }
+
+  function downloadQRImage() {
+    const output = document.getElementById('qrcode-output');
+    const img = output.querySelector('img');
+    const canvas = output.querySelector('canvas');
+    const source = (img && img.src) ? img : canvas;
+
+    if (!source) {
+      showToast(t('image_not_found'));
+      return;
+    }
+
+    const padding = 24;
+    const exportCanvas = document.createElement('canvas');
+    const ctx = exportCanvas.getContext('2d');
+    const size = source.width || 216;
+    exportCanvas.width = size + padding * 2;
+    exportCanvas.height = size + padding * 2;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, exportCanvas.width, exportCanvas.height);
+
+    const triggerDownload = () => {
+      const a = document.createElement('a');
+      a.href = exportCanvas.toDataURL('image/png');
+      a.download = 'qrreaders-code.png';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      showToast(t('saved_image'));
+    };
+
+    if (source.tagName === 'CANVAS') {
+      ctx.drawImage(source, padding, padding, size, size);
+      triggerDownload();
+    } else {
+      const tempImg = new Image();
+      tempImg.onload = () => {
+        ctx.drawImage(tempImg, padding, padding, size, size);
+        triggerDownload();
+      };
+      tempImg.src = source.src;
+    }
+  }
+
+  // --- Navigation ---
+  function switchScreen(screenId) {
+    if (currentScreen === 'scanner-screen' && screenId !== 'scanner-screen') {
+      stopScanner();
+    }
+    currentScreen = screenId;
+    document.querySelectorAll('.screen').forEach((el) => {
+      el.classList.toggle('active', el.id === screenId);
+    });
+
+    if (screenId === 'scanner-screen') {
+      setTimeout(() => startScanner(), 100);
+    } else if (screenId === 'history-screen') {
+      renderHistory();
+    }
+  }
+
+  // --- Event Binding ---
+  function bindEvents() {
+    // Header buttons
+    document.getElementById('lang-btn').addEventListener('click', () => {
+      setLanguage(currentLang === 'ja' ? 'en' : 'ja');
+    });
+    document.getElementById('theme-quick-btn').addEventListener('click', cycleTheme);
+    document.getElementById('open-settings-btn').addEventListener('click', () => {
+      switchScreen(currentScreen === 'settings-screen' ? 'scanner-screen' : 'settings-screen');
+    });
+
+    // Back buttons
+    document.querySelectorAll('[data-nav]').forEach((btn) => {
+      btn.addEventListener('click', () => switchScreen(btn.getAttribute('data-nav')));
+    });
+
+    // Home Bento Tiles
+    imageDropTile.addEventListener('click', () => fileInput.click());
+    document.getElementById('fallback-image-btn').addEventListener('click', () => fileInput.click());
+    document.getElementById('retry-camera-btn').addEventListener('click', () => startScanner());
+    document.getElementById('open-generator-btn').addEventListener('click', () => switchScreen('generator-screen'));
+    document.getElementById('open-history-btn').addEventListener('click', () => switchScreen('history-screen'));
+
+    recentOpenBtn.addEventListener('click', () => {
+      const history = getHistory();
+      if (history.length > 0) showResult(history[0].data, false);
+    });
+
+    // Tap-to-focus on viewfinder
+    videoContainer.addEventListener('click', (e) => {
+      if (e.target.closest('button') || e.target.closest('input') || e.target.closest('.camera-fallback')) return;
+      triggerTapFocus(e.clientX, e.clientY);
+    });
+
+    // Drag and Drop Image Scan
+    ['dragenter', 'dragover'].forEach((evt) => {
+      imageDropTile.addEventListener(evt, (e) => {
+        e.preventDefault();
+        imageDropTile.classList.add('drag-over');
+      });
+    });
+    ['dragleave', 'drop'].forEach((evt) => {
+      imageDropTile.addEventListener(evt, (e) => {
+        e.preventDefault();
+        imageDropTile.classList.remove('drag-over');
+      });
+    });
+    imageDropTile.addEventListener('drop', (e) => {
+      const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (file) readImageFile(file);
+    });
+
+    fileInput.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (file) readImageFile(file);
+    });
+
+    // Camera Controls
+    torchBtn.addEventListener('click', toggleTorch);
+    switchCamBtn.addEventListener('click', () => {
+      if (videoDevices.length < 2) return;
+      currentDeviceIndex = (currentDeviceIndex + 1) % videoDevices.length;
+      startScanner(videoDevices[currentDeviceIndex].deviceId);
+    });
+    zoomSlider.addEventListener('input', () => {
+      const val = parseFloat(zoomSlider.value);
+      zoomValue.textContent = val.toFixed(1) + 'x';
+      if (activeVideoTrack) {
+        try {
+          activeVideoTrack.applyConstraints({ advanced: [{ zoom: val }] });
+        } catch (e) { }
+      }
+    });
+
+    // Result Screen Controls
+    openUrlBtn.addEventListener('click', () => safeOpenUrl(resultText.value));
+    document.getElementById('copy-result-btn').addEventListener('click', () => copyText(resultText.value));
+    document.getElementById('resume-scanner-btn').addEventListener('click', () => switchScreen('scanner-screen'));
+
+    // Generator Controls
+    document.querySelectorAll('[data-qr-type]').forEach((btn) => {
+      btn.addEventListener('click', () => setGeneratorType(btn.getAttribute('data-qr-type')));
+    });
+    document.getElementById('generate-qr-btn').addEventListener('click', generateQR);
+    document.getElementById('save-qr-btn').addEventListener('click', downloadQRImage);
+    document.getElementById('copy-generated-btn').addEventListener('click', () => copyText(lastGeneratedPayload));
+
+    // History Controls
+    document.getElementById('history-search').addEventListener('input', (e) => {
+      historySearchQuery = e.target.value;
+      renderHistory();
+    });
+    document.querySelectorAll('[data-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        historyFilter = btn.getAttribute('data-filter');
+        document.querySelectorAll('[data-filter]').forEach((p) => {
+          p.classList.toggle('active', p === btn);
+        });
+        renderHistory();
+      });
+    });
+
+    // Clear History Modal
+    document.getElementById('clear-history-btn').addEventListener('click', () => {
+      if (getHistory().length === 0) return;
+      confirmModal.classList.add('visible');
+    });
+    document.getElementById('modal-cancel-btn').addEventListener('click', () => {
+      confirmModal.classList.remove('visible');
+    });
+    confirmModal.addEventListener('click', (e) => {
+      if (e.target === confirmModal) confirmModal.classList.remove('visible');
+    });
+    document.getElementById('modal-confirm-btn').addEventListener('click', () => {
+      storage.remove('qr_history');
+      confirmModal.classList.remove('visible');
+      updateHomeHistorySummary();
+      renderHistory();
+      showToast(t('history_cleared'));
+    });
+
+    // Settings Controls
+    document.querySelectorAll('[data-theme-choice]').forEach((btn) => {
+      btn.addEventListener('click', () => setTheme(btn.getAttribute('data-theme-choice')));
+    });
+    document.querySelectorAll('[data-lang-choice]').forEach((btn) => {
+      btn.addEventListener('click', () => setLanguage(btn.getAttribute('data-lang-choice')));
+    });
+
+    const precisionToggle = document.getElementById('set-high-precision');
+    const soundToggle = document.getElementById('set-sound');
+    const vibrateToggle = document.getElementById('set-vibrate');
+    precisionToggle.checked = settings.highPrecision;
+    soundToggle.checked = settings.sound;
+    vibrateToggle.checked = settings.vibrate;
+
+    precisionToggle.addEventListener('change', () => {
+      settings.highPrecision = precisionToggle.checked;
+      storage.set('qr_settings', JSON.stringify(settings));
+      updateEngineBadge();
+    });
+    soundToggle.addEventListener('change', () => {
+      settings.sound = soundToggle.checked;
+      storage.set('qr_settings', JSON.stringify(settings));
+    });
+    vibrateToggle.addEventListener('change', () => {
+      settings.vibrate = vibrateToggle.checked;
+      storage.set('qr_settings', JSON.stringify(settings));
+    });
+
+    // PWA Install Prompt
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredPrompt = e;
+      document.getElementById('install-area').classList.add('visible');
+    });
+    document.getElementById('install-button').addEventListener('click', async () => {
+      if (!deferredPrompt) return;
+      deferredPrompt.prompt();
+      await deferredPrompt.userChoice;
+      deferredPrompt = null;
+      document.getElementById('install-area').classList.remove('visible');
+    });
+  }
+
+  // --- Bootstrap ---
+  window.addEventListener('DOMContentLoaded', async () => {
+    applyTheme();
+    updateLanguage();
+    bindEvents();
+    await initEngines();
+    startScanner();
+
+    if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
+      navigator.serviceWorker.register('sw.js').catch(() => { });
+    }
+  });
+})();
