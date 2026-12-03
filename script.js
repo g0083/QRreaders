@@ -1852,6 +1852,16 @@
     });
   }
 
+  // --- Prevent Browser Pinch / Gesture Zoom (iOS Safari & Mobile) ---
+  document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
+  document.addEventListener('gesturechange', (e) => e.preventDefault(), { passive: false });
+  document.addEventListener('gestureend', (e) => e.preventDefault(), { passive: false });
+  document.addEventListener('touchmove', (e) => {
+    if (e.touches && e.touches.length > 1) {
+      e.preventDefault();
+    }
+  }, { passive: false });
+
   // --- Bootstrap ---
   window.addEventListener('DOMContentLoaded', async () => {
     applyTheme();
