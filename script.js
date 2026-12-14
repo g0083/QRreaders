@@ -132,8 +132,11 @@
       passkey_supported: '対応',
       passkey_not_supported: '非対応',
       passkey_open_os: 'OSのパスキー機能で開く',
-      passkey_handoff_note: 'ブラウザの制限でOSのパスキー画面が開かない場合は、端末の標準カメラで直接読み取ってください。このQRコードは一時的なワンタイム認証用です。',
+      passkey_get_apk: 'Androidアプリ (APK) を入手',
+      passkey_handoff_note_native: 'OSのパスキー認証画面を起動します。Bluetoothがオンになっていることを確認してください。このQRコードは一時的なワンタイム認証用です。',
+      passkey_handoff_note_web: 'モバイルブラウザのセキュリティ仕様（CVE-2024-9956）により、Web版からはOSのパスキー画面を直接起動できません。Android版アプリ（APK）を使うか、端末の標準カメラ／Googleレンズで読み取ってください。',
       passkey_handoff_toast: 'OSのパスキー機能へ引き継ぎます...',
+      passkey_handoff_failed: '対応するパスキーアプリが見つかりませんでした',
       passkey_history_skipped: 'セキュリティ保護のため履歴には保存していません',
       confirm_delete_title: '履歴をすべて削除',
       confirm_delete_all: '保存されている全てのスキャン履歴を削除します。この操作は取り消せません。',
@@ -246,8 +249,11 @@
       passkey_supported: 'Supported',
       passkey_not_supported: 'Not supported',
       passkey_open_os: 'Open in OS Passkey',
-      passkey_handoff_note: 'If your browser blocks the OS passkey handoff, scan the QR code directly with your device native camera. This QR code is temporary and single-use.',
+      passkey_get_apk: 'Get Android App (APK)',
+      passkey_handoff_note_native: 'Launches the Android OS Passkey prompt directly. Ensure Bluetooth is enabled. This QR code is temporary and single-use.',
+      passkey_handoff_note_web: 'Mobile browsers block FIDO:/ handoff from web pages for security (CVE-2024-9956). Use the QRreaders Android app (APK) or scan with your device native camera / Google Lens.',
       passkey_handoff_toast: 'Opening OS Passkey handler...',
+      passkey_handoff_failed: 'No compatible Passkey handler found on this device',
       passkey_history_skipped: 'Not saved to history for security',
       confirm_delete_title: 'Clear All History',
       confirm_delete_all: 'Remove all locally stored scan history items. This cannot be undone.',
@@ -389,21 +395,34 @@
     document.body.removeChild(ta);
   }
 
+  const ANDROID_RELEASE_URL = 'https://github.com/g0083/QRreaders/releases/latest';
+
+  function isNativeAndroidApp() {
+    return Boolean(window.QRreadersNative && typeof window.QRreadersNative.openFidoUri === 'function');
+  }
+
   function safeOpenUrl(url) {
-    if (!/^https?:\/\//i.test(url.trim())) return;
-    window.open(url.trim(), '_blank', 'noopener,noreferrer');
+    const trimmed = (url || '').trim();
+    if (!/^https?:\/\//i.test(trimmed)) return;
+    if (window.QRreadersNative && typeof window.QRreadersNative.openExternalUrl === 'function') {
+      window.QRreadersNative.openExternalUrl(trimmed);
+      return;
+    }
+    window.open(trimmed, '_blank', 'noopener,noreferrer');
   }
 
   function openFidoUri(uri) {
     const trimmed = (uri || '').trim();
     if (!/^fido:\//i.test(trimmed)) return;
-    showToast(t('passkey_handoff_toast'));
-    const a = document.createElement('a');
-    a.href = trimmed;
-    a.style.display = 'none';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    if (isNativeAndroidApp()) {
+      showToast(t('passkey_handoff_toast'));
+      const ok = window.QRreadersNative.openFidoUri(trimmed);
+      if (ok === false) {
+        showToast(t('passkey_handoff_failed'));
+      }
+      return;
+    }
+    safeOpenUrl(ANDROID_RELEASE_URL);
   }
 
   // CTAP 2.2 Hybrid Transport (FIDO:/...) Base-10 + minimal CBOR map decoder
@@ -1643,16 +1662,20 @@
       const actionsWrap = document.createElement('div');
       actionsWrap.className = 'special-actions';
 
-      const openPasskeyBtn = document.createElement('button');
-      openPasskeyBtn.type = 'button';
-      openPasskeyBtn.className = 'btn btn-primary btn-sm';
-      openPasskeyBtn.textContent = t('passkey_open_os');
-      openPasskeyBtn.addEventListener('click', () => openFidoUri(data));
-      actionsWrap.appendChild(openPasskeyBtn);
+      const nativeApp = isNativeAndroidApp();
+      const primaryBtn = document.createElement('button');
+      primaryBtn.type = 'button';
+      primaryBtn.className = 'btn btn-primary btn-sm';
+      primaryBtn.textContent = nativeApp ? t('passkey_open_os') : t('passkey_get_apk');
+      primaryBtn.addEventListener('click', () => {
+        if (nativeApp) openFidoUri(data);
+        else safeOpenUrl(ANDROID_RELEASE_URL);
+      });
+      actionsWrap.appendChild(primaryBtn);
 
       const note = document.createElement('p');
       note.className = 'special-note';
-      note.textContent = t('passkey_handoff_note');
+      note.textContent = nativeApp ? t('passkey_handoff_note_native') : t('passkey_handoff_note_web');
 
       specialArea.appendChild(head);
       specialArea.appendChild(kv);
@@ -1676,6 +1699,12 @@
   }
 
   function downloadVCard(vcardData) {
+    if (window.QRreadersNative && typeof window.QRreadersNative.saveBase64File === 'function') {
+      const b64 = btoa(unescape(encodeURIComponent(vcardData)));
+      window.QRreadersNative.saveBase64File(b64, 'contact.vcf', 'text/vcard');
+      showToast(t('save_contact'));
+      return;
+    }
     const blob = new Blob([vcardData], { type: 'text/vcard;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -1867,8 +1896,15 @@
     ctx.fillRect(0, 0, exportCanvas.width, exportCanvas.height);
 
     const triggerDownload = () => {
+      const dataUrl = exportCanvas.toDataURL('image/png');
+      if (window.QRreadersNative && typeof window.QRreadersNative.saveBase64File === 'function') {
+        const b64 = dataUrl.split(',')[1] || '';
+        window.QRreadersNative.saveBase64File(b64, 'qrreaders-code.png', 'image/png');
+        showToast(t('saved_image'));
+        return;
+      }
       const a = document.createElement('a');
-      a.href = exportCanvas.toDataURL('image/png');
+      a.href = dataUrl;
       a.download = 'qrreaders-code.png';
       document.body.appendChild(a);
       a.click();
@@ -2102,6 +2138,19 @@
       e.preventDefault();
     }
   }, { passive: false });
+
+  // --- Android Hardware Back Button Hook ---
+  window.__qrreadersHandleBack = function () {
+    if (confirmModal.classList.contains('visible')) {
+      confirmModal.classList.remove('visible');
+      return true;
+    }
+    if (currentScreen !== 'scanner-screen') {
+      switchScreen('scanner-screen');
+      return true;
+    }
+    return false;
+  };
 
   // --- Bootstrap ---
   window.addEventListener('DOMContentLoaded', async () => {

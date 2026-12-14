@@ -1,0 +1,56 @@
+plugins {
+    id 'com.android.application'
+}
+
+def keystoreFile = rootProject.file('keystore/release.jks')
+
+android {
+    namespace 'io.github.g0083.qrreaders'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "io.github.g0083.qrreaders"
+        minSdk 24
+        targetSdk 35
+        versionCode 1
+        versionName "1.0.0"
+    }
+
+    signingConfigs {
+        release {
+            if (keystoreFile.exists()) {
+                storeFile keystoreFile
+                storePassword System.getenv('QRREADERS_STORE_PASS') ?: 'qrreaders-release-key'
+                keyAlias 'qrreaders'
+                keyPassword System.getenv('QRREADERS_KEY_PASS') ?: 'qrreaders-release-key'
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+            signingConfig keystoreFile.exists() ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+tasks.register('copyWebAssets', Copy) {
+    from rootProject.file('..')
+    include 'index.html', 'style.css', 'script.js', 'icon.png'
+    into file('src/main/assets/web')
+}
+
+preBuild.dependsOn(copyWebAssets)
+
+dependencies {
+    implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    implementation 'androidx.webkit:webkit:1.12.1'
+}
