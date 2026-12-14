@@ -1493,3 +1493,21 @@ textarea {
     font-size: 11px;
   }
 }
+
+/* Passkey / FIDO Handoff Note */
+.special-note {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+}
+
+.special-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

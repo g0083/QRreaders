@@ -119,6 +119,22 @@
       save_contact: '連絡先を保存 (.vcf)',
       url_info_title: 'Webリンク検出',
       url_host_label: 'ドメイン',
+      passkey_privacy_setting: 'パスキーQRを履歴に保存しない',
+      passkey_privacy_desc: 'ワンタイム認証用FIDOコードがローカル履歴に残らないようにします',
+      passkey_info_title: 'パスキー / FIDO 認証QR',
+      passkey_protocol_label: 'プロトコル',
+      passkey_op_label: '操作種別',
+      passkey_op_ga: 'サインイン認証 (Get Assertion)',
+      passkey_op_mc: 'パスキー登録 (Make Credential)',
+      passkey_op_generic: 'クロスデバイス認証 (CTAP2)',
+      passkey_created_label: '生成時刻',
+      passkey_state_label: '状態補助',
+      passkey_supported: '対応',
+      passkey_not_supported: '非対応',
+      passkey_open_os: 'OSのパスキー機能で開く',
+      passkey_handoff_note: 'ブラウザの制限でOSのパスキー画面が開かない場合は、端末の標準カメラで直接読み取ってください。このQRコードは一時的なワンタイム認証用です。',
+      passkey_handoff_toast: 'OSのパスキー機能へ引き継ぎます...',
+      passkey_history_skipped: 'セキュリティ保護のため履歴には保存していません',
       confirm_delete_title: '履歴をすべて削除',
       confirm_delete_all: '保存されている全てのスキャン履歴を削除します。この操作は取り消せません。',
       cancel: 'キャンセル',
@@ -217,6 +233,22 @@
       save_contact: 'Save Contact (.vcf)',
       url_info_title: 'Web Link Detected',
       url_host_label: 'Domain',
+      passkey_privacy_setting: 'Do not save Passkey QR to history',
+      passkey_privacy_desc: 'Prevents ephemeral FIDO authentication codes from being stored locally',
+      passkey_info_title: 'Passkey / FIDO Auth QR',
+      passkey_protocol_label: 'Protocol',
+      passkey_op_label: 'Operation',
+      passkey_op_ga: 'Sign-in (Get Assertion)',
+      passkey_op_mc: 'Register Passkey (Make Credential)',
+      passkey_op_generic: 'Cross-Device Auth (CTAP2)',
+      passkey_created_label: 'Created',
+      passkey_state_label: 'State-Assisted',
+      passkey_supported: 'Supported',
+      passkey_not_supported: 'Not supported',
+      passkey_open_os: 'Open in OS Passkey',
+      passkey_handoff_note: 'If your browser blocks the OS passkey handoff, scan the QR code directly with your device native camera. This QR code is temporary and single-use.',
+      passkey_handoff_toast: 'Opening OS Passkey handler...',
+      passkey_history_skipped: 'Not saved to history for security',
       confirm_delete_title: 'Clear All History',
       confirm_delete_all: 'Remove all locally stored scan history items. This cannot be undone.',
       cancel: 'Cancel',
@@ -236,13 +268,14 @@
   // --- App State ---
   let currentLang = storage.get('qr_lang', 'ja');
   let currentTheme = storage.get('qr_theme', 'system');
-  let settings = { sound: true, vibrate: true, highPrecision: true };
+  let settings = { sound: true, vibrate: true, highPrecision: true, skipPasskeyHistory: true };
   try {
     const savedSettings = JSON.parse(storage.get('qr_settings', 'null'));
     if (savedSettings && typeof savedSettings === 'object') {
       settings.sound = savedSettings.sound !== false;
       settings.vibrate = savedSettings.vibrate !== false;
       settings.highPrecision = savedSettings.highPrecision !== false;
+      settings.skipPasskeyHistory = savedSettings.skipPasskeyHistory !== false;
     }
   } catch (e) {
     // Use defaults
@@ -323,9 +356,11 @@
 
   function classifyPayload(data) {
     if (!data) return 'text';
-    if (/^https?:\/\//i.test(data.trim())) return 'url';
-    if (data.startsWith('WIFI:')) return 'wifi';
-    if (data.includes('BEGIN:VCARD')) return 'vcard';
+    const trimmed = data.trim();
+    if (/^fido:\//i.test(trimmed)) return 'passkey';
+    if (/^https?:\/\//i.test(trimmed)) return 'url';
+    if (trimmed.startsWith('WIFI:')) return 'wifi';
+    if (trimmed.includes('BEGIN:VCARD')) return 'vcard';
     return 'text';
   }
 
@@ -357,6 +392,150 @@
   function safeOpenUrl(url) {
     if (!/^https?:\/\//i.test(url.trim())) return;
     window.open(url.trim(), '_blank', 'noopener,noreferrer');
+  }
+
+  function openFidoUri(uri) {
+    const trimmed = (uri || '').trim();
+    if (!/^fido:\//i.test(trimmed)) return;
+    showToast(t('passkey_handoff_toast'));
+    const a = document.createElement('a');
+    a.href = trimmed;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  }
+
+  // CTAP 2.2 Hybrid Transport (FIDO:/...) Base-10 + minimal CBOR map decoder
+  function decodeFidoDigitsToBytes(digits) {
+    if (!/^\d+$/.test(digits) || digits.length < 3) return null;
+    const tailLenMap = { 0: 0, 3: 1, 5: 2, 8: 3, 10: 4, 13: 5, 15: 6 };
+    const rem = digits.length % 17;
+    if (!(rem in tailLenMap)) return null;
+
+    const fullChunks = Math.floor(digits.length / 17);
+    const tailBytes = tailLenMap[rem];
+    const out = new Uint8Array(fullChunks * 7 + tailBytes);
+    let offset = 0;
+
+    for (let c = 0; c < fullChunks; c++) {
+      let val = BigInt(digits.slice(c * 17, (c + 1) * 17));
+      for (let b = 0; b < 7; b++) {
+        out[offset++] = Number(val & 0xffn);
+        val >>= 8n;
+      }
+    }
+    if (tailBytes > 0) {
+      let val = BigInt(digits.slice(fullChunks * 17));
+      for (let b = 0; b < tailBytes; b++) {
+        out[offset++] = Number(val & 0xffn);
+        val >>= 8n;
+      }
+    }
+    return out;
+  }
+
+  function decodeMinimalCbor(bytes) {
+    let pos = 0;
+    const decoder = typeof TextDecoder !== 'undefined' ? new TextDecoder('utf-8') : null;
+
+    function readLen(ai) {
+      if (ai < 24) return ai;
+      if (ai === 24) return bytes[pos++];
+      if (ai === 25) {
+        const v = (bytes[pos] << 8) | bytes[pos + 1];
+        pos += 2;
+        return v;
+      }
+      if (ai === 26) {
+        const v = ((bytes[pos] << 24) >>> 0) + (bytes[pos + 1] << 16) + (bytes[pos + 2] << 8) + bytes[pos + 3];
+        pos += 4;
+        return v;
+      }
+      if (ai === 27) {
+        let v = 0;
+        for (let i = 0; i < 8; i++) v = v * 256 + bytes[pos++];
+        return v;
+      }
+      throw new Error('Unsupported CBOR length');
+    }
+
+    function readItem() {
+      if (pos >= bytes.length) throw new Error('Unexpected EOF');
+      const head = bytes[pos++];
+      const major = head >> 5;
+      const ai = head & 0x1f;
+
+      if (major === 0) return readLen(ai);
+      if (major === 1) return -1 - readLen(ai);
+      if (major === 2) {
+        const len = readLen(ai);
+        const slice = bytes.slice(pos, pos + len);
+        pos += len;
+        return slice;
+      }
+      if (major === 3) {
+        const len = readLen(ai);
+        const slice = bytes.slice(pos, pos + len);
+        pos += len;
+        return decoder ? decoder.decode(slice) : String.fromCharCode(...slice);
+      }
+      if (major === 4) {
+        const len = readLen(ai);
+        const arr = [];
+        for (let i = 0; i < len; i++) arr.push(readItem());
+        return arr;
+      }
+      if (major === 5) {
+        const len = readLen(ai);
+        const map = {};
+        for (let i = 0; i < len; i++) {
+          const k = readItem();
+          const v = readItem();
+          map[k] = v;
+        }
+        return map;
+      }
+      if (major === 7) {
+        if (ai === 20) return false;
+        if (ai === 21) return true;
+        if (ai === 22) return null;
+      }
+      throw new Error('Unsupported CBOR type');
+    }
+
+    return readItem();
+  }
+
+  function parseFidoPayload(uri) {
+    const trimmed = (uri || '').trim();
+    const digits = trimmed.replace(/^fido:\//i, '');
+    const info = {
+      protocol: 'FIDO2 / CTAP2 Hybrid',
+      operation: null,
+      createdAt: null,
+      stateAssisted: null,
+      tunnelDomains: null,
+      validCbor: false
+    };
+
+    try {
+      const bytes = decodeFidoDigitsToBytes(digits);
+      if (!bytes) return info;
+      const map = decodeMinimalCbor(bytes);
+      if (map && typeof map === 'object') {
+        info.validCbor = true;
+        if (typeof map[2] === 'number') info.tunnelDomains = map[2];
+        if (typeof map[3] === 'number' && map[3] > 1500000000) {
+          info.createdAt = new Date(map[3] * 1000);
+        }
+        if (typeof map[4] === 'boolean') info.stateAssisted = map[4];
+        if (typeof map[5] === 'string') info.operation = map[5].toLowerCase();
+      }
+    } catch (e) {
+      // Gracefully keep basic FIDO info if non-standard payload
+    }
+    return info;
   }
 
   // --- Initialize Decoder Engines ---
@@ -1434,11 +1613,64 @@
       specialArea.appendChild(kv);
       specialArea.appendChild(saveVcfBtn);
       specialArea.classList.add('visible');
+    } else if (type === 'passkey') {
+      const fido = parseFidoPayload(data);
+      const head = document.createElement('div');
+      head.className = 'special-header';
+      const title = document.createElement('h2');
+      title.className = 'special-title';
+      title.textContent = t('passkey_info_title');
+      head.appendChild(title);
+
+      const kv = document.createElement('div');
+      kv.className = 'kv-list';
+      let opText = t('passkey_op_generic');
+      if (fido.operation === 'ga') opText = t('passkey_op_ga');
+      else if (fido.operation === 'mc') opText = t('passkey_op_mc');
+
+      kv.appendChild(createKvRow(t('passkey_op_label'), opText));
+      kv.appendChild(createKvRow(t('passkey_protocol_label'), fido.protocol));
+      if (fido.createdAt) {
+        kv.appendChild(createKvRow(t('passkey_created_label'), fido.createdAt.toLocaleString()));
+      }
+      if (fido.stateAssisted !== null) {
+        kv.appendChild(createKvRow(
+          t('passkey_state_label'),
+          fido.stateAssisted ? t('passkey_supported') : t('passkey_not_supported')
+        ));
+      }
+
+      const actionsWrap = document.createElement('div');
+      actionsWrap.className = 'special-actions';
+
+      const openPasskeyBtn = document.createElement('button');
+      openPasskeyBtn.type = 'button';
+      openPasskeyBtn.className = 'btn btn-primary btn-sm';
+      openPasskeyBtn.textContent = t('passkey_open_os');
+      openPasskeyBtn.addEventListener('click', () => openFidoUri(data));
+      actionsWrap.appendChild(openPasskeyBtn);
+
+      const note = document.createElement('p');
+      note.className = 'special-note';
+      note.textContent = t('passkey_handoff_note');
+
+      specialArea.appendChild(head);
+      specialArea.appendChild(kv);
+      specialArea.appendChild(actionsWrap);
+      specialArea.appendChild(note);
+      specialArea.classList.add('visible');
     }
   }
 
   function showResult(data, recordHistory) {
-    if (recordHistory) addToHistory(data);
+    const type = classifyPayload(data);
+    if (recordHistory) {
+      if (type === 'passkey' && settings.skipPasskeyHistory) {
+        showToast(t('passkey_history_skipped'));
+      } else {
+        addToHistory(data);
+      }
+    }
     renderResultDetails(data);
     switchScreen('result-screen');
   }
@@ -1517,12 +1749,15 @@
       copyBtn.addEventListener('click', () => copyText(item.data));
       actions.appendChild(copyBtn);
 
-      if (type === 'url') {
+      if (type === 'url' || type === 'passkey') {
         const openBtn = document.createElement('button');
         openBtn.type = 'button';
         openBtn.className = 'btn btn-primary btn-sm';
         openBtn.textContent = t('open');
-        openBtn.addEventListener('click', () => safeOpenUrl(item.data));
+        openBtn.addEventListener('click', () => {
+          if (type === 'passkey') openFidoUri(item.data);
+          else safeOpenUrl(item.data);
+        });
         actions.appendChild(openBtn);
       }
 
@@ -1817,9 +2052,11 @@
     });
 
     const precisionToggle = document.getElementById('set-high-precision');
+    const skipPasskeyToggle = document.getElementById('set-skip-passkey-history');
     const soundToggle = document.getElementById('set-sound');
     const vibrateToggle = document.getElementById('set-vibrate');
     precisionToggle.checked = settings.highPrecision;
+    skipPasskeyToggle.checked = settings.skipPasskeyHistory;
     soundToggle.checked = settings.sound;
     vibrateToggle.checked = settings.vibrate;
 
@@ -1827,6 +2064,10 @@
       settings.highPrecision = precisionToggle.checked;
       storage.set('qr_settings', JSON.stringify(settings));
       updateEngineBadge();
+    });
+    skipPasskeyToggle.addEventListener('change', () => {
+      settings.skipPasskeyHistory = skipPasskeyToggle.checked;
+      storage.set('qr_settings', JSON.stringify(settings));
     });
     soundToggle.addEventListener('change', () => {
       settings.sound = soundToggle.checked;

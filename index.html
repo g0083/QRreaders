@@ -13,7 +13,7 @@
   <meta property="og:description" content="Fast QR code scanner and generator directly in your browser.">
   <meta property="og:type" content="website">
   <link rel="manifest" href="manifest.json">
-  <link rel="stylesheet" href="style.css?v=6">
+  <link rel="stylesheet" href="style.css?v=7">
   <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
   <script src="https://unpkg.com/@zxing/library@0.20.0/umd/index.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
@@ -394,6 +394,7 @@
           <button class="filter-pill" type="button" data-filter="url">URL</button>
           <button class="filter-pill" type="button" data-filter="wifi">Wi-Fi</button>
           <button class="filter-pill" type="button" data-filter="vcard">vCard</button>
+          <button class="filter-pill" type="button" data-filter="passkey">Passkey</button>
           <button class="filter-pill" type="button" data-filter="text" data-i18n="filter_text">テキスト</button>
         </div>
       </div>
@@ -456,6 +457,16 @@
             <span class="slider"></span>
           </label>
         </div>
+        <div class="setting-row">
+          <div class="setting-meta">
+            <span class="setting-title" data-i18n="passkey_privacy_setting">パスキーQRを履歴に保存しない</span>
+            <span class="setting-desc" data-i18n="passkey_privacy_desc">ワンタイム認証用FIDOコードがローカル履歴に残らないようにします</span>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="set-skip-passkey-history" checked>
+            <span class="slider"></span>
+          </label>
+        </div>
       </div>
 
       <div class="bento-card settings-group">
@@ -501,7 +512,7 @@
     </div>
   </div>
 
-  <script src="script.js?v=6"></script>
+  <script src="script.js?v=7"></script>
 </body>
 
 </html>
